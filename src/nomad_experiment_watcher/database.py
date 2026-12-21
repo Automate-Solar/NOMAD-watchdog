@@ -593,6 +593,28 @@ class WatcherDatabase:
                 ),
             )
 
+    def set_archive_path(
+        self,
+        experiment_uuid: str,
+        measurement_type: str,
+        archive_path: str | Path,
+    ) -> None:
+        """Update the recorded location without changing archive state."""
+        with self.connection() as connection:
+            connection.execute(
+                """
+                UPDATE archive_state
+                SET archive_path = ?, updated_at = ?
+                WHERE experiment_uuid = ? AND measurement_type = ?
+                """,
+                (
+                    str(Path(archive_path).resolve()),
+                    utc_now(),
+                    experiment_uuid,
+                    measurement_type,
+                ),
+            )
+
     def mark_archive_generated(
         self,
         experiment_uuid: str,

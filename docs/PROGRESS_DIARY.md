@@ -57,8 +57,9 @@ communicates with a separate remote NOMAD Oasis server over HTTPS.
   Archive granularity                 One archive per measurement type
                                       per experiment
 
-  Archive location                    Outside `Experimental_Data`, in
-                                      `archive_cache/`
+  Archive location                    Temporary staging folder inside
+                                      each experiment directory; removed
+                                      after remote upload verification
 
   Original data                       Never modified or deleted by
                                       archive generation
@@ -463,3 +464,16 @@ the immediate cause of the no-upload behaviour in that run.
 updated dependency, create the local `.env`, verify the configured
 Cloudflare URL is still current, restart the watcher, and confirm that
 the manifest receives an upload ID and that a test archive is uploaded.
+
+### 21 December 2026 --- Temporary archive staging and cleanup
+
+- Generated measurement archives are staged under the experiment data
+  directory in `.nomad_upload_staging/`, on the same storage as the
+  source experiment.
+- A staged archive is deleted only after NOMAD remote-file verification
+  and the SQLite `UPLOADED` state update succeed.
+- Archives remain available for retry after transfer or verification
+  failures. If cleanup itself fails, later scans retry deletion without
+  re-uploading the verified archive.
+- Existing records and files in the former project-local `archive_cache/`
+  are left untouched; this change does not remove historical files.

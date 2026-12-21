@@ -47,7 +47,6 @@ class ArchiveManager:
     def __init__(
         self,
         database,
-        output_directory: str | Path,
         measurement_types: dict[str, str],
         quiet_period_seconds: float = 300,
         stability_period_seconds: float = 60,
@@ -56,10 +55,6 @@ class ArchiveManager:
         coauthor_group_id: str | None = None,
     ):
         self.database = database
-
-        self.output_directory = Path(
-            output_directory
-        ).resolve()
 
         self.measurement_types = dict(measurement_types)
 
@@ -100,11 +95,6 @@ class ArchiveManager:
             raise ValueError(
                 "compression_level must be between 0 and 9."
             )
-
-        self.output_directory.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
 
         # In-memory observation history:
         #
@@ -638,6 +628,22 @@ class ArchiveManager:
                 )
                 return
 
+            if (
+                state.get("upload_status") == "UPLOADED"
+                and state.get("uploaded_checksum") == current_checksum
+            ):
+                # A prior cleanup may have failed. Remove the staged copy
+                # without contacting NOMAD or transferring it again.
+                try:
+                    archive_path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning(
+                        "Could not remove already-uploaded staged archive: %s",
+                        archive_path,
+                        exc_info=True,
+                    )
+                return
+
             # Ensure access before uploading the archive. This also runs
             # for previously uploaded archives, so a failed group assignment
             # can be retried on a later scan without retransferring the file.
@@ -648,18 +654,6 @@ class ArchiveManager:
                     "Could not assign coauthor group to NOMAD upload %s. "
                     "This archive will be retried during a future scan.",
                     upload_id,
-                )
-                return
-
-            # Skip the transfer only after confirming the configured group
-            # has access (when sharing is enabled).
-            if (
-                state.get("upload_status") == "UPLOADED"
-                and state.get("uploaded_checksum") == current_checksum
-            ):
-                logger.debug(
-                    "Archive is already uploaded and verified. Skipping: %s",
-                    archive_path.name,
                 )
                 return
 
@@ -726,6 +720,18 @@ class ArchiveManager:
                 measurement_type=measurement_type,
                 uploaded_checksum=current_checksum,
             )
+
+            # Retain the archive until both remote verification and the
+            # SQLite state update succeed. If deletion fails, the next scan
+            # will see UPLOADED and retry this cleanup without re-uploading.
+            try:
+                archive_path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning(
+                    "Upload succeeded, but could not remove staged archive: %s",
+                    archive_path,
+                    exc_info=True,
+                )
 
             logger.info(
                 "NOMAD upload verified successfully: %s / %s",
@@ -813,8 +819,8 @@ class ArchiveManager:
         )
 
         archive_path = (
-            self.output_directory
-            / experiment_directory.name
+            experiment_directory
+            / ".nomad_upload_staging"
             / f"{experiment_directory.name}{extension}"
         )
 
@@ -826,6 +832,18 @@ class ArchiveManager:
             experiment_uuid,
             measurement_type,
         )
+
+        if (
+            state is not None
+            and state.get("archive_path")
+            != str(archive_path.resolve())
+        ):
+            self.database.set_archive_path(
+                experiment_uuid=experiment_uuid,
+                measurement_type=measurement_type,
+                archive_path=archive_path,
+            )
+            state["archive_path"] = str(archive_path.resolve())
 
         now = time.time()
 
@@ -865,6 +883,18 @@ class ArchiveManager:
         # ----------------------------------------------------------
         # 5. Archive is current: retry upload if necessary
         # ----------------------------------------------------------
+
+        archive_was_uploaded = (
+            state.get("generated_fingerprint") == fingerprint
+            and state.get("upload_status") == "UPLOADED"
+            and state.get("uploaded_checksum")
+            and state.get("uploaded_checksum") == state.get("archive_checksum")
+        )
+
+        if archive_was_uploaded and not archive_path.exists():
+            # Successful staged archives are intentionally removed. Avoid
+            # rebuilding the same archive on every periodic scan.
+            return
 
         archive_is_current = (
             state.get("generated_fingerprint") == fingerprint

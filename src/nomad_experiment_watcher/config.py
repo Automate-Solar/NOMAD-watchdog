@@ -19,7 +19,6 @@ class WatcherConfig:
 
     experiment_settings: dict
 
-    archive_output_directory: Path
     archive_settings: dict
 
     # NOMAD configuration
@@ -68,15 +67,6 @@ def load_config(config_path: str | Path) -> WatcherConfig:
     if not log_path.is_absolute():
         log_path = project_root / log_path
 
-    archive_output_directory = Path(
-        archive.get("output_directory", "archive_cache")
-    )
-
-    if not archive_output_directory.is_absolute():
-        archive_output_directory = (
-            project_root / archive_output_directory
-        )
-
     scan_interval = int(
         monitoring.get("scan_interval_seconds", 30)
     )
@@ -115,8 +105,6 @@ def load_config(config_path: str | Path) -> WatcherConfig:
         experiment_settings=data.get(
             "experiment", {}
         ),
-
-        archive_output_directory=archive_output_directory,
 
         archive_settings=archive,
 

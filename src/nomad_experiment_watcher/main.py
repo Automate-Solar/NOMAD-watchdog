@@ -415,8 +415,6 @@ def main():
         archive_manager = ArchiveManager(
             database=database,
 
-            output_directory=config.archive_output_directory,
-
             measurement_types=measurement_types,
 
             quiet_period_seconds=archive_settings.get(

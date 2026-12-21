@@ -37,9 +37,6 @@ experiment:
 
 
 archive:
-  # Generated ZIP files are stored outside Experimental_Data.
-  output_directory: "archive_cache"
-
   # Wait until a measurement folder has been quiet.
   quiet_period_seconds: 300
 
