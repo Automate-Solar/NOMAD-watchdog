@@ -417,6 +417,11 @@ def main():
 
             measurement_types=measurement_types,
 
+            measurement_folder_suffixes=archive_settings.get(
+                "measurement_folder_suffixes",
+                {},
+            ),
+
             quiet_period_seconds=archive_settings.get(
                 "quiet_period_seconds",
                 300,

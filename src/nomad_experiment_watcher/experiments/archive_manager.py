@@ -48,6 +48,7 @@ class ArchiveManager:
         self,
         database,
         measurement_types: dict[str, str],
+        measurement_folder_suffixes: dict[str, list[str]] | None = None,
         quiet_period_seconds: float = 300,
         stability_period_seconds: float = 60,
         compression_level: int = 6,
@@ -57,6 +58,16 @@ class ArchiveManager:
         self.database = database
 
         self.measurement_types = dict(measurement_types)
+        self.measurement_folder_suffixes = {
+            measurement_type: tuple(
+                str(suffix).casefold()
+                for suffix in suffixes
+                if str(suffix).strip()
+            )
+            for measurement_type, suffixes in (
+                measurement_folder_suffixes or {}
+            ).items()
+        }
 
         self.quiet_period_seconds = float(
             quiet_period_seconds
@@ -789,9 +800,33 @@ class ArchiveManager:
             experiment_directory
         ).resolve()
 
-        measurement_directory = (
-            experiment_directory / measurement_type
-        )
+        measurement_directory = experiment_directory / measurement_type
+
+        if not measurement_directory.is_dir():
+            suffixes = self.measurement_folder_suffixes.get(
+                measurement_type,
+                (),
+            )
+            candidates = sorted(
+                path
+                for path in experiment_directory.iterdir()
+                if path.is_dir()
+                and path.name.casefold().endswith(suffixes)
+            ) if suffixes else []
+
+            if len(candidates) > 1:
+                logger.error(
+                    "Multiple source folders match measurement %s for %s: %s. "
+                    "Configure a single source folder or use an exact %s folder.",
+                    measurement_type,
+                    experiment_directory.name,
+                    ", ".join(path.name for path in candidates),
+                    measurement_type,
+                )
+                return
+
+            if candidates:
+                measurement_directory = candidates[0]
 
         if not measurement_directory.is_dir():
             return

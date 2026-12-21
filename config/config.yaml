@@ -54,6 +54,11 @@ archive:
     Sulfurization: ".sulfurzip"
     Hyperspectral: ".hyperzip"
 
+  # Folder names ending in these values are also recognized for the
+  # corresponding measurement type when no exact type-named folder exists.
+  measurement_folder_suffixes:
+    RGB: ["rgb", "thorcam"]
+
 
 nomad:
   # Full NOMAD REST API base URL. Update this if the Cloudflare tunnel changes.
