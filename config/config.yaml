@@ -6,7 +6,7 @@ application:
 
 monitoring:
   # Change this to your actual experimental data directory.
-  experimental_data_directory: "Experimental_Data"
+  experimental_data_directory: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration\data'
 
   # Periodic scan interval in seconds.
   scan_interval_seconds: 60
@@ -16,11 +16,11 @@ monitoring:
 
 database:
   # Stored locally on the computer running the watcher.
-  path: "database/watcher.db"
+  path: "watcher.db"
 
 logging:
   level: "INFO"
-  path: "logs/watcher.log"
+  path: "watcher.log"
 
 experiment:
   # Scientific metadata template.
@@ -29,6 +29,7 @@ experiment:
   default_deposition_method: "Sputtering"
 
   expected_measurements:
+    - "RGB"
     - "RTP"
     - "XRD"
     - "Sulfurization"
@@ -50,6 +51,7 @@ archive:
 
   # Measurement folder names and archive extensions.
   measurement_types:
+    RGB: ".rgbzip"
     RTP: ".rtpzip"
     XRD: ".xrdzip"
     Sulfurization: ".sulfurzip"
@@ -59,7 +61,7 @@ archive:
 nomad:
   # Full NOMAD REST API base URL. Update this if the Cloudflare tunnel changes.
   # Do not put the PAT in this file.
-  base_url: "https://handbook-tuning-cleaner-smtp.trycloudflare.com/nomad-oasis/api/v1"
+  base_url: "http://localhost:80/nomad-oasis/api/v1"
 
   # Secret is read from this environment variable in the local .env file.
   env_file: ".env"
@@ -78,7 +80,7 @@ nomad:
     timeout_seconds: 600
 
   sharing:
-    enabled: true
+    enabled: false
 
     # Automated Materials Exploration - Uppsala
     coauthor_group_id: "XkD92ekBRHyPLX8vD3gPdA"

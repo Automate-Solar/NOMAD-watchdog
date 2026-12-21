@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import signal
 import sys
+import os
 
 from pathlib import Path
 from dotenv import load_dotenv
@@ -46,6 +47,66 @@ def setup_logging(config):
             ),
             logging.StreamHandler(sys.stdout),
         ],
+    )
+
+
+def find_project_root() -> Path:
+    """
+    Locate the NOMAD Experiment Watcher project root.
+
+    Supports:
+    - Running from the repository directory.
+    - Running through an installed package in a virtual environment.
+    - Running through Windows Task Scheduler or PowerShell scripts.
+
+    An explicit NOMAD_WATCHER_HOME environment variable
+    takes priority.
+    """
+
+    candidates = []
+
+    # 1. Explicit project-root override
+    configured_root = os.getenv("NOMAD_WATCHER_HOME")
+
+    if configured_root:
+        candidates.append(Path(configured_root).expanduser())
+
+    # 2. Current working directory
+    candidates.append(Path.cwd())
+
+    # 3. Inspect the Python executable's ancestors.
+    # For a project-local venv this includes the repository root:
+    # Project/.venv/Scripts/python.exe -> Project
+    executable = Path(sys.executable).resolve()
+    candidates.extend(executable.parents)
+
+    # 4. Inspect the installed package location and its ancestors.
+    package_file = Path(__file__).resolve()
+    candidates.extend(package_file.parents)
+
+    # Search each candidate and its parent directories
+    checked = set()
+
+    for candidate in candidates:
+
+        candidate = candidate.resolve()
+
+        for root in (candidate, *candidate.parents):
+
+            if root in checked:
+                continue
+
+            checked.add(root)
+
+            config_file = root / "config" / "config.yaml"
+
+            if config_file.is_file():
+                return root
+
+    raise FileNotFoundError(
+        "Could not locate the NOMAD Experiment Watcher project root. "
+        "Expected config/config.yaml. "
+        "Set NOMAD_WATCHER_HOME to the repository directory."
     )
 
 
@@ -145,71 +206,6 @@ def initialize_nomad(config, logger):
         return None, None
 
 
-    # ----------------------------------------------------------
-    # Initialize uploader
-    # ----------------------------------------------------------
-
-    try:
-        nomad_settings = config.nomad_settings or {}
-
-        verification_settings = nomad_settings.get(
-            "upload_verification",
-            {},
-        )
-
-        nomad_uploader = NomadUploader(
-            client=nomad_client,
-            logger=logger,
-            verification_settings=verification_settings,
-        )
-
-        logger.info("NOMAD uploader initialized.")
-
-        logger.info(
-            "Remote upload verification enabled: %s",
-            verification_settings.get("enabled", True),
-        )
-
-    except Exception:
-        logger.exception(
-            "Could not initialize NOMAD uploader."
-        )
-
-        try:
-            nomad_client.close()
-        except Exception:
-            logger.exception(
-                "Could not close NOMAD client after initialization failure."
-            )
-
-        return None, None
-
-    # ----------------------------------------------------------
-    # Check server connectivity
-    # ----------------------------------------------------------
-
-    try:
-        nomad_client.get_info()
-
-        logger.info(
-            "NOMAD server connection verified successfully."
-        )
-
-    except Exception as error:
-        logger.warning(
-            "NOMAD server is currently unreachable: %s",
-            error,
-        )
-
-        logger.warning(
-            "The local watcher will continue. NOMAD operations "
-            "will be retried during subsequent scans."
-        )
-
-    # Return the uploader even if the connectivity check failed.
-    return nomad_client, nomad_uploader
-
-
 # ==============================================================
 # NOMAD GROUP SHARING CONFIGURATION
 # ==============================================================
@@ -277,25 +273,27 @@ def main():
     # 1. Load project configuration
     # ----------------------------------------------------------
 
-    project_root = Path(__file__).resolve().parents[2]
+    project_root = find_project_root()
+
+    print(f"Project root: {project_root}")
 
     # Load environment variables from the project root.
     env_path = project_root / ".env"
     
-    if env_path.exists():
+    if env_path.is_file():
         load_dotenv(
             dotenv_path=env_path,
             override=False,
         )
+        print(f"Environment file loaded: {env_path}")
     else:
-        print(
-            f"WARNING: .env file not found at {env_path}"
-        )
+        print(f"WARNING: .env file not found: {env_path}")
     
     config_path = (
         project_root / "config" / "config.yaml"
     )
     
+    print(f"Configuration file: {config_path}")
     config = load_config(config_path)
 
     setup_logging(config)

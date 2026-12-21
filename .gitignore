@@ -23,3 +23,5 @@ archive_cache/*
 - composition maps from sputter.txt
 
 config/*
+
+build/*
