@@ -1006,13 +1006,17 @@ class ArchiveManager:
                 scope_directory=source_directories[0],
             )
         else:
-            files_stable = all(
+            # Evaluate every source directory on every scan. Do not use
+            # all(generator), which short-circuits and delays observations
+            # for later folders by one scan each.
+            stability_results = [
                 self.files_are_stable(
                     self.collect_files(source_directory),
                     scope_directory=source_directory,
                 )
                 for source_directory in source_directories
-            )
+            ]
+            files_stable = all(stability_results)
 
         if not files_stable:
             return
