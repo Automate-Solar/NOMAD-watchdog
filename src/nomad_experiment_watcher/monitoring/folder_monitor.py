@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
+import time
 from pathlib import Path
 
 from watchdog.observers import Observer
@@ -53,7 +55,6 @@ class ExperimentFolderHandler(FileSystemEventHandler):
         if _is_hidden_path(path, self.root_directory):
             return
 
-        # A progress file event identifies the experiment directly.
         if path.is_file() and path.name == PROGRESS_FILENAME:
             candidates = [path.parent]
         else:
@@ -146,9 +147,34 @@ class FolderMonitor:
             self.observer.start()
             logger.info("Recursive filesystem event monitoring enabled.")
 
+        # The PowerShell stop script creates this file to request a clean
+        # shutdown. The launcher sets NOMAD_WATCHER_HOME to the project root.
+        project_root = Path(
+            os.getenv("NOMAD_WATCHER_HOME", Path.cwd())
+        ).expanduser().resolve()
+        stop_file = project_root / "run" / "watcher.stop"
+
         self.scan_directory()
-        while not self.stop_event.wait(self.scan_interval_seconds):
-            self.scan_directory()
+        next_scan = time.monotonic() + self.scan_interval_seconds
+
+        while not self.stop_event.is_set():
+            if stop_file.is_file():
+                logger.info("Background stop request detected: %s", stop_file)
+                self.stop()
+                break
+
+            wait_seconds = min(
+                1.0,
+                max(0.0, next_scan - time.monotonic()),
+            )
+            self.stop_event.wait(wait_seconds)
+
+            if (
+                not self.stop_event.is_set()
+                and time.monotonic() >= next_scan
+            ):
+                self.scan_directory()
+                next_scan = time.monotonic() + self.scan_interval_seconds
 
     def stop(self):
         logger.info("Stopping experiment folder monitor.")
