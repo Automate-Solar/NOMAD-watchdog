@@ -228,6 +228,22 @@ class WatcherDatabase:
                 "TEXT",
             )
 
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS progress_upload_state (
+                    experiment_uuid TEXT PRIMARY KEY,
+                    file_path TEXT NOT NULL,
+                    file_checksum TEXT,
+                    uploaded_checksum TEXT,
+                    upload_status TEXT NOT NULL DEFAULT 'NOT_UPLOADED',
+                    upload_error TEXT,
+                    last_uploaded TEXT,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (experiment_uuid)
+                        REFERENCES experiments(experiment_uuid)
+                        ON DELETE CASCADE
+                )
+            """)
+
             # Indexes.
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_experiment_id
@@ -478,6 +494,107 @@ class WatcherDatabase:
                 WHERE experiment_uuid = ?
                 """,
                 (upload_id, now, experiment_uuid),
+            )
+
+    # ------------------------------------------------------------------
+    # ORCHESTRATION PROGRESS FILE UPLOAD STATE
+    # ------------------------------------------------------------------
+
+    def get_progress_upload_state(self, experiment_uuid: str) -> dict | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM progress_upload_state WHERE experiment_uuid = ?",
+                (experiment_uuid,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def prepare_progress_upload(
+        self,
+        experiment_uuid: str,
+        file_path: str | Path,
+        file_checksum: str,
+    ) -> None:
+        """Record the current progress-file version, resetting upload state on change."""
+        now = utc_now()
+        with self.connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO progress_upload_state (
+                    experiment_uuid, file_path, file_checksum,
+                    uploaded_checksum, upload_status, upload_error,
+                    last_uploaded, updated_at
+                )
+                VALUES (?, ?, ?, NULL, 'NOT_UPLOADED', NULL, NULL, ?)
+                ON CONFLICT(experiment_uuid) DO UPDATE SET
+                    file_path = excluded.file_path,
+                    upload_status = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN 'NOT_UPLOADED'
+                        ELSE progress_upload_state.upload_status
+                    END,
+                    uploaded_checksum = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN NULL
+                        ELSE progress_upload_state.uploaded_checksum
+                    END,
+                    upload_error = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN NULL
+                        ELSE progress_upload_state.upload_error
+                    END,
+                    file_checksum = excluded.file_checksum,
+                    updated_at = excluded.updated_at
+                """,
+                (experiment_uuid, str(Path(file_path).resolve()), file_checksum, now),
+            )
+
+    def mark_progress_upload_started(self, experiment_uuid: str) -> None:
+        with self.connection() as connection:
+            connection.execute(
+                """
+                UPDATE progress_upload_state
+                SET upload_status = 'UPLOADING',
+                    upload_error = NULL,
+                    updated_at = ?
+                WHERE experiment_uuid = ?
+                """,
+                (utc_now(), experiment_uuid),
+            )
+
+    def mark_progress_uploaded(
+        self, experiment_uuid: str, uploaded_checksum: str
+    ) -> None:
+        now = utc_now()
+        with self.connection() as connection:
+            connection.execute(
+                """
+                UPDATE progress_upload_state
+                SET upload_status = 'UPLOADED',
+                    uploaded_checksum = ?,
+                    upload_error = NULL,
+                    last_uploaded = ?,
+                    updated_at = ?
+                WHERE experiment_uuid = ?
+                """,
+                (uploaded_checksum, now, now, experiment_uuid),
+            )
+
+    def mark_progress_upload_failed(
+        self, experiment_uuid: str, error_message: str
+    ) -> None:
+        with self.connection() as connection:
+            connection.execute(
+                """
+                UPDATE progress_upload_state
+                SET upload_status = 'FAILED',
+                    upload_error = ?,
+                    updated_at = ?
+                WHERE experiment_uuid = ?
+                """,
+                (str(error_message)[:4000], utc_now(), experiment_uuid),
             )
 
     # ------------------------------------------------------------------
