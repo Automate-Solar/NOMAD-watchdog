@@ -8,6 +8,30 @@ unexpectedly.
 The instructions reflect the setup previously discussed for this
 project.
 
+## Quick start: launch and stop from PowerShell
+
+The repository includes scripts for running the watcher without an open terminal. From PowerShell in the repository root:
+
+```powershell
+.\scripts\start-watcher.ps1
+```
+
+To request a graceful shutdown:
+
+```powershell
+.\scripts\stop-watcher.ps1
+```
+
+The launcher uses the project-local `.venv\Scripts\python.exe` when present, otherwise it uses Python from `PATH`. It checks for an existing watcher before starting another instance, writes the process ID to `run\watcher.pid`, and redirects standard output and errors to `logs\watcher-stdout.log` and `logs\watcher-stderr.log`.
+
+The application log is `logs\watcher.log` when using the supplied example configuration. The stop script creates `run\watcher.stop`; the watcher checks for this request while monitoring and exits through its normal cleanup path. By default, the script waits 30 seconds. If the watcher is still running, inspect the logs before deciding whether to force-stop it:
+
+```powershell
+.\scripts\stop-watcher.ps1 -TimeoutSeconds 60 -Force
+```
+
+Do not delete `run\watcher.pid` or `run\watcher.stop` while the process is still running.
+
 ## 1. How the setup works
 
 We use Windows Task Scheduler so the watcher does not need to be

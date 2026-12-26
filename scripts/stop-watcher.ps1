@@ -1,84 +1,66 @@
+[CmdletBinding()]
+param(
+    [ValidateRange(1, 300)]
+    [int]$TimeoutSeconds = 30,
 
-# ============================================================
-# NOMAD Experiment Watcher - Background Shutdown
-# ============================================================
+    [switch]$Force
+)
 
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$RunDirectory = Join-Path $ProjectRoot "run"
+$PidFile = Join-Path $RunDirectory "watcher.pid"
+$StopFile = Join-Path $RunDirectory "watcher.stop"
 
-$RunDir = Join-Path $ProjectRoot "run"
-$PidFile = Join-Path $RunDir "watcher.pid"
-
-# ------------------------------------------------------------
-# 1. Check PID file
-# ------------------------------------------------------------
-
-if (!(Test-Path $PidFile)) {
-    Write-Host "No watcher PID file found."
-    Write-Host "The watcher may already be stopped."
+if (-not (Test-Path -LiteralPath $PidFile -PathType Leaf)) {
+    Write-Host "No watcher PID file found. The watcher may already be stopped."
     exit 0
 }
 
-$WatcherPid = Get-Content $PidFile -ErrorAction SilentlyContinue
+$PidText = (Get-Content -LiteralPath $PidFile -Raw).Trim()
+$WatcherPid = 0
 
-if ($WatcherPid -notmatch '^\d+$') {
-    Write-Host "Invalid PID file. Removing it."
-    Remove-Item $PidFile -Force
-    exit 1
+if (-not [int]::TryParse($PidText, [ref]$WatcherPid)) {
+    throw "Invalid PID in $PidFile. Verify that no watcher is running before removing this file manually."
 }
 
-# ------------------------------------------------------------
-# 2. Find process
-# ------------------------------------------------------------
-
-$Process = Get-CimInstance Win32_Process `
-    -Filter "ProcessId = $WatcherPid" `
-    -ErrorAction SilentlyContinue
-
-if (!$Process) {
-    Write-Host "Watcher process is not running."
-    Remove-Item $PidFile -Force
+$Process = Get-Process -Id $WatcherPid -ErrorAction SilentlyContinue
+if (-not $Process) {
+    Remove-Item -LiteralPath $PidFile -Force
+    Remove-Item -LiteralPath $StopFile -Force -ErrorAction SilentlyContinue
+    Write-Host "Removed stale PID file. The watcher is not running."
     exit 0
 }
 
-# Avoid terminating an unrelated process if PID was reused
-if ($Process.CommandLine -notmatch "nomad_experiment_watcher.main") {
-    Write-Host "PID does not belong to the NOMAD Experiment Watcher."
-    Write-Host "Not stopping this process."
-    exit 1
+$ProcessInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $WatcherPid" -ErrorAction SilentlyContinue
+if (-not $ProcessInfo -or $ProcessInfo.CommandLine -notmatch "nomad_experiment_watcher\.main") {
+    throw "PID $WatcherPid does not identify the NOMAD watcher. Refusing to stop an unrelated process."
 }
 
-# ------------------------------------------------------------
-# 3. Stop watcher
-# ------------------------------------------------------------
+New-Item -ItemType Directory -Path $RunDirectory -Force | Out-Null
+Set-Content -LiteralPath $StopFile -Value (Get-Date -Format o) -Encoding ASCII
 
-Write-Host "Stopping NOMAD Experiment Watcher..."
-Write-Host "PID: $WatcherPid"
+Write-Host "Requested graceful shutdown for watcher PID $WatcherPid..."
+$Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 
-try {
+while ((Get-Process -Id $WatcherPid -ErrorAction SilentlyContinue) -and (Get-Date) -lt $Deadline) {
+    Start-Sleep -Milliseconds 500
+}
 
-    Stop-Process -Id ([int]$WatcherPid) -Force
-
-    Start-Sleep -Seconds 2
-
-    $RemainingProcess = Get-Process `
-        -Id ([int]$WatcherPid) `
-        -ErrorAction SilentlyContinue
-
-    if ($RemainingProcess) {
-        Write-Host "ERROR: Watcher is still running."
+$RemainingProcess = Get-Process -Id $WatcherPid -ErrorAction SilentlyContinue
+if ($RemainingProcess) {
+    if (-not $Force) {
+        Write-Warning "The watcher has not stopped after $TimeoutSeconds seconds."
+        Write-Warning "It may be finishing a scan or upload. Inspect the logs, or rerun with -Force if termination is necessary."
         exit 1
     }
 
-    Remove-Item $PidFile -Force
-
-    Write-Host "NOMAD Experiment Watcher stopped."
-
+    Write-Warning "Force-stopping watcher PID $WatcherPid."
+    Stop-Process -Id $WatcherPid -Force
+    Wait-Process -Id $WatcherPid -Timeout 10 -ErrorAction SilentlyContinue
 }
-catch {
 
-    Write-Host "Failed to stop watcher."
-    Write-Host $_.Exception.Message
-    exit 1
-}
+Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $StopFile -Force -ErrorAction SilentlyContinue
+Write-Host "NOMAD Experiment Watcher stopped."
