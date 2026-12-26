@@ -9,6 +9,7 @@ from nomad_experiment_watcher.monitoring.folder_monitor import (
     discover_experiment_directories,
 )
 from nomad_experiment_watcher.database import WatcherDatabase
+from nomad_experiment_watcher.experiments.archive_manager import ArchiveManager
 
 
 def _write_progress(path: Path, experiment_id: str) -> None:
@@ -126,3 +127,55 @@ def test_failed_progress_upload_gets_retry_backoff(tmp_path):
     assert state["upload_status"] == "FAILED"
     assert state["upload_attempts"] == 1
     assert state["next_upload_attempt"]
+
+
+def test_progress_yaml_is_uploaded_raw_and_only_when_changed(tmp_path):
+    database = WatcherDatabase(tmp_path / "watcher.db")
+    experiment_uuid = "9f5e5a9c-7a32-4b6a-a4a0-b9c5c13b0c57"
+    experiment_path = tmp_path / "data" / "Campaign" / "Experiment"
+    experiment_path.mkdir(parents=True)
+    database.register_experiment(
+        experiment_uuid=experiment_uuid,
+        experiment_id="Experiment",
+        local_path=experiment_path,
+    )
+    database.set_nomad_upload_id(experiment_uuid, "upload-test")
+    progress_path = experiment_path / "experiment_progress.yaml"
+    progress_path.write_text("schema_version: '2.0'\nprogress: {}\n", encoding="utf-8")
+
+    class FakeUploader:
+        def __init__(self):
+            self.calls = []
+
+        def upload_file(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"verified": True}
+
+    uploader = FakeUploader()
+    archive_manager = ArchiveManager(
+        database=database,
+        measurement_types={},
+        uploader=uploader,
+    )
+
+    archive_manager.upload_progress_file_if_needed(
+        experiment_uuid, experiment_path
+    )
+    archive_manager.upload_progress_file_if_needed(
+        experiment_uuid, experiment_path
+    )
+
+    assert len(uploader.calls) == 1
+    assert uploader.calls[0]["remote_directory"] == ""
+    assert uploader.calls[0]["auto_decompress"] is False
+    assert Path(uploader.calls[0]["local_path"]).name == "experiment_progress.yaml"
+    assert database.get_progress_upload_state(experiment_uuid)["upload_status"] == "UPLOADED"
+
+    progress_path.write_text(
+        "schema_version: '2.0'\nprogress:\n  started: true\n",
+        encoding="utf-8",
+    )
+    archive_manager.upload_progress_file_if_needed(
+        experiment_uuid, experiment_path
+    )
+    assert len(uploader.calls) == 2
