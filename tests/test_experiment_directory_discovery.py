@@ -1,4 +1,5 @@
 from nomad_experiment_watcher.monitoring.folder_monitor import (
+    ExperimentFolderHandler,
     discover_experiment_directories,
 )
 
@@ -51,3 +52,31 @@ def test_legacy_metadata_without_progress_file_is_not_discovered(tmp_path):
     (campaign / "experiment_details.json").write_text("{}", encoding="utf-8")
 
     assert discover_experiment_directories(tmp_path) == []
+
+
+def test_filesystem_event_does_not_discover_campaign_container(tmp_path):
+    campaign = tmp_path / "Campaign_A"
+    experiment = campaign / "Experiment_001"
+    experiment.mkdir(parents=True)
+    campaign_progress = campaign / "experiment_progress.yaml"
+    campaign_progress.write_text(
+        "experiment_id: campaign_container\\nprogress: {}\\n",
+        encoding="utf-8",
+    )
+    (experiment / "experiment_progress.yaml").write_text(
+        "experiment_id: Experiment_001\\nprogress: {}\\n",
+        encoding="utf-8",
+    )
+
+    class FakeManager:
+        def __init__(self):
+            self.discovered = []
+
+        def discover_experiment(self, path):
+            self.discovered.append(path)
+
+    manager = FakeManager()
+    handler = ExperimentFolderHandler(manager, tmp_path)
+    handler._discover_from_path(str(campaign_progress))
+
+    assert manager.discovered == []
