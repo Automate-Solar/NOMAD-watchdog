@@ -52,7 +52,13 @@ Edit `config/config.yaml` on the machine running the watcher:
 - `nomad.verify_ssl`: TLS certificate verification.
 - `nomad.upload_retry_interval_seconds`: base retry delay; failed uploads use capped exponential backoff.
 
-Do not commit the PAT or machine-specific storage paths.
+Create the local configuration from the tracked example:
+
+```powershell
+Copy-Item config/config.example.yaml config/config.yaml
+```
+
+Edit `config/config.yaml` with the actual shared storage path and NOMAD settings. This machine-specific file is excluded from Git. Do not commit the PAT or network storage paths.
 
 ## Installation
 
