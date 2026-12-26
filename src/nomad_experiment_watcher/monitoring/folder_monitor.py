@@ -79,7 +79,18 @@ class ExperimentFolderHandler(FileSystemEventHandler):
                     break
                 current = current.parent
 
+        # Filesystem events can arrive for a progress file in a campaign
+        # container too. Apply the same deepest-progress-root rule used by
+        # periodic scans before allowing metadata creation.
+        valid_roots = set(discover_experiment_directories(self.root_directory))
         for experiment_dir in candidates:
+            experiment_dir = experiment_dir.resolve()
+            if experiment_dir not in valid_roots:
+                logger.debug(
+                    "Ignoring progress marker in a campaign/container directory: %s",
+                    experiment_dir,
+                )
+                continue
             try:
                 self.experiment_manager.discover_experiment(experiment_dir)
             except Exception:
