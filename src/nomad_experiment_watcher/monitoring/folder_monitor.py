@@ -101,6 +101,16 @@ class FolderMonitor:
 
     def scan_directory(self):
         logger.info("Scanning experimental data root: %s", self.root_directory)
+
+        # NOMAD may start after this watcher. Recover the connection without
+        # requiring a Windows service/task restart.
+        self.experiment_manager.maintain_nomad_connection()
+        if self.archive_manager:
+            self.archive_manager.uploader = self.experiment_manager.nomad_uploader
+            self.archive_manager.coauthor_group_id = (
+                self.experiment_manager.coauthor_group_id
+            )
+
         experiment_directories = discover_experiment_directories(
             self.root_directory
         )
