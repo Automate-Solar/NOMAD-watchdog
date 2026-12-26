@@ -87,12 +87,9 @@ class ExperimentMetadataManager:
         # The old manifest is read before being extended so that upload IDs,
         # processing state, entry IDs and any Control Center metadata survive.
         manifest = _read_json(manifest_path)
-        details = _read_json(experiment_directory / "experiment_details.json")
-
         folder_name = experiment_directory.name
         experiment_id = str(
             progress_document.get("experiment_id")
-            or details.get("experiment_id")
             or manifest.get("experiment_id")
             or folder_name
         ).strip()
@@ -102,7 +99,6 @@ class ExperimentMetadataManager:
         known_uuids = {
             str(value)
             for value in (
-                details.get("experiment_uuid"),
                 manifest.get("experiment_uuid"),
                 progress_document.get("experiment_uuid"),
                 existing_experiment.get("experiment_uuid")
@@ -121,7 +117,6 @@ class ExperimentMetadataManager:
 
         expected_measurements = (
             manifest.get("expected_measurements")
-            or details.get("measurements")
             or self.settings.get("expected_measurements", [])
         )
         if not isinstance(expected_measurements, list):
@@ -132,7 +127,17 @@ class ExperimentMetadataManager:
         manifest["local_path"] = str(experiment_directory)
         manifest["experiment_id"] = experiment_id
         manifest["experiment_uuid"] = experiment_uuid
-        manifest.setdefault("experiment_status", "DISCOVERED")
+        progress = progress_document.get("progress", {})
+        if not isinstance(progress, dict):
+            raise ValueError(f"Expected a progress mapping in {progress_path}")
+        if progress.get("done") is True:
+            manifest["experiment_status"] = "COMPLETED"
+        elif progress.get("stopped") is True:
+            manifest["experiment_status"] = "STOPPED"
+        elif progress.get("started") is True:
+            manifest["experiment_status"] = "RUNNING"
+        else:
+            manifest["experiment_status"] = "NOT_STARTED"
         manifest["expected_measurements"] = list(expected_measurements)
 
         nomad = manifest.setdefault("nomad", {})
@@ -205,10 +210,25 @@ class ExperimentMetadataManager:
         manifest["local_path"] = str(experiment_directory)
         manifest.setdefault("created_at", utc_now())
         manifest["expected_measurements"] = list(expected_measurements)
-        manifest.setdefault(
-            "experiment_status",
-            experiment.get("experiment_status", "DISCOVERED"),
-        )
+        # The orchestration progress YAML is authoritative for lifecycle state.
+        progress_path = experiment_directory / _PROGRESS_FILENAME
+        if not progress_path.is_file():
+            raise FileNotFoundError(
+                f"Missing required experiment progress file: {progress_path}"
+            )
+        with progress_path.open("r", encoding="utf-8") as stream:
+            progress_document = yaml.safe_load(stream) or {}
+        progress = progress_document.get("progress", {})
+        if not isinstance(progress, dict):
+            raise ValueError(f"Expected a progress mapping in {progress_path}")
+        if progress.get("done") is True:
+            manifest["experiment_status"] = "COMPLETED"
+        elif progress.get("stopped") is True:
+            manifest["experiment_status"] = "STOPPED"
+        elif progress.get("started") is True:
+            manifest["experiment_status"] = "RUNNING"
+        else:
+            manifest["experiment_status"] = "NOT_STARTED"
 
         states_by_type = {
             state["measurement_type"]: state for state in archive_states
