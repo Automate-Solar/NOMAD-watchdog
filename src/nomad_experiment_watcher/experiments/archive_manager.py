@@ -828,48 +828,48 @@ class ArchiveManager:
             experiment_directory
         ).resolve()
 
-        measurement_directory = experiment_directory / measurement_type
-
-        if not measurement_directory.is_dir():
+        exact_directory = experiment_directory / measurement_type
+        if exact_directory.is_dir():
+            source_directories = [exact_directory]
+        else:
             suffixes = self.measurement_folder_suffixes.get(
                 measurement_type,
                 (),
             )
-            candidates = sorted(
-                path
-                for path in experiment_directory.iterdir()
-                if path.is_dir()
-                and path.name.casefold().endswith(suffixes)
+            source_directories = sorted(
+                (
+                    path for path in experiment_directory.iterdir()
+                    if path.is_dir()
+                    and path.name.casefold().endswith(suffixes)
+                ),
+                key=lambda path: path.name.casefold(),
             ) if suffixes else []
 
-            if len(candidates) > 1:
-                logger.error(
-                    "Multiple source folders match measurement %s for %s: %s. "
-                    "Configure a single source folder or use an exact %s folder.",
-                    measurement_type,
-                    experiment_directory.name,
-                    ", ".join(path.name for path in candidates),
-                    measurement_type,
-                )
-                return
-
-            if candidates:
-                measurement_directory = candidates[0]
-
-        if not measurement_directory.is_dir():
+        if not source_directories:
             return
 
-        # ----------------------------------------------------------
-        # 1. Collect source files
-        # ----------------------------------------------------------
-
-        files = self.collect_files(
-            measurement_directory
-        )
+        # Preserve the established archive layout for a single source.
+        # When several folders map to one measurement (e.g. rgb + thorcam),
+        # include each folder name in the ZIP to avoid filename collisions.
+        if len(source_directories) == 1:
+            measurement_directory = source_directories[0]
+            files = self.collect_files(measurement_directory)
+        else:
+            measurement_directory = experiment_directory
+            files = [
+                path
+                for source_directory in source_directories
+                for path in self.collect_files(source_directory)
+            ]
+            logger.info(
+                "Combining %d source folders for %s in %s: %s",
+                len(source_directories),
+                measurement_type,
+                experiment_directory.name,
+                ", ".join(path.name for path in source_directories),
+            )
 
         if not files:
-            # Do not delete an existing archive merely because a
-            # directory is temporarily empty or unavailable.
             return
 
         # ----------------------------------------------------------
@@ -996,10 +996,21 @@ class ArchiveManager:
         # 7. Wait until every file is observed stable
         # ----------------------------------------------------------
 
-        if not self.files_are_stable(
-            files,
-            scope_directory=measurement_directory,
-        ):
+        if len(source_directories) == 1:
+            files_stable = self.files_are_stable(
+                files,
+                scope_directory=source_directories[0],
+            )
+        else:
+            files_stable = all(
+                self.files_are_stable(
+                    self.collect_files(source_directory),
+                    scope_directory=source_directory,
+                )
+                for source_directory in source_directories
+            )
+
+        if not files_stable:
             return
 
         logger.info(
