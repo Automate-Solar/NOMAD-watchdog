@@ -1023,6 +1023,96 @@ class ArchiveManager:
         )
 
     # ------------------------------------------------------------------
+    # UPLOAD ORCHESTRATION-OWNED PROGRESS FILE (RAW YAML, NOT ARCHIVED)
+    # ------------------------------------------------------------------
+
+    def upload_progress_file_if_needed(
+        self,
+        experiment_uuid: str,
+        experiment_directory: str | Path,
+    ) -> None:
+        """Upload experiment_progress.yaml unchanged when its content changes."""
+        if self.uploader is None:
+            return
+
+        progress_path = Path(experiment_directory) / "experiment_progress.yaml"
+        if not progress_path.is_file():
+            return
+
+        try:
+            experiment = self.database.get_experiment(experiment_uuid)
+            if not experiment:
+                raise ValueError(f"Experiment not found: {experiment_uuid}")
+            upload_id = experiment.get("nomad_upload_id")
+            if not upload_id:
+                logger.info(
+                    "Progress-file upload deferred; NOMAD upload ID is not ready for %s.",
+                    experiment.get("experiment_id", experiment_uuid),
+                )
+                return
+
+            checksum = self.calculate_checksum(progress_path)
+            self.database.prepare_progress_upload(
+                experiment_uuid=experiment_uuid,
+                file_path=progress_path,
+                file_checksum=checksum,
+            )
+            state = self.database.get_progress_upload_state(experiment_uuid)
+            if state and (
+                state.get("upload_status") == "UPLOADED"
+                and state.get("uploaded_checksum") == checksum
+            ):
+                return
+
+            self.ensure_upload_group_access(upload_id)
+            self.database.mark_progress_upload_started(experiment_uuid)
+
+            logger.info(
+                "Uploading orchestration progress YAML without compression: %s",
+                progress_path,
+            )
+            result = self.uploader.upload_file(
+                upload_id=upload_id,
+                local_path=progress_path,
+                remote_directory="",
+                auto_decompress=False,
+            )
+            if not isinstance(result, dict) or result.get("verified") is not True:
+                raise RuntimeError(
+                    "NOMAD accepted the progress-file request, but remote verification failed."
+                )
+
+            if self.calculate_checksum(progress_path) != checksum:
+                raise RuntimeError(
+                    "experiment_progress.yaml changed during NOMAD upload; "
+                    "the latest version will be uploaded on the next scan."
+                )
+
+            self.database.mark_progress_uploaded(
+                experiment_uuid=experiment_uuid,
+                uploaded_checksum=checksum,
+            )
+            logger.info(
+                "Orchestration progress YAML uploaded and verified: %s",
+                progress_path,
+            )
+        except Exception as error:
+            logger.exception(
+                "Could not upload orchestration progress YAML for %s.",
+                experiment_uuid,
+            )
+            try:
+                self.database.mark_progress_upload_failed(
+                    experiment_uuid=experiment_uuid,
+                    error_message=str(error),
+                )
+            except Exception:
+                logger.exception(
+                    "Could not record progress-file upload failure for %s.",
+                    experiment_uuid,
+                )
+
+    # ------------------------------------------------------------------
     # SCAN ALL MEASUREMENT DIRECTORIES FOR ONE EXPERIMENT
     # ------------------------------------------------------------------
 
@@ -1070,3 +1160,10 @@ class ArchiveManager:
                     experiment_directory.name,
                     measurement_type,
                 )
+
+        # The progress file is owned by the orchestrator and is uploaded
+        # directly as YAML. It is never placed inside a ZIP archive.
+        self.upload_progress_file_if_needed(
+            experiment_uuid=experiment_uuid,
+            experiment_directory=experiment_directory,
+        )
