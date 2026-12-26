@@ -204,6 +204,30 @@ class ExperimentManager:
                 experiment_id,
             )
 
+    def synchronize_manifest(self, experiment_directory: str | Path) -> None:
+        """Refresh the orchestration-facing NOMAD manifest from SQLite."""
+        experiment_directory = Path(experiment_directory).resolve()
+        experiment = self.database.get_experiment_by_path(experiment_directory)
+        if experiment is None:
+            logger.warning(
+                "Cannot synchronize manifest; experiment is not registered: %s",
+                experiment_directory,
+            )
+            return
+
+        archive_states = self.database.get_archive_states(
+            experiment["experiment_uuid"]
+        )
+        progress_upload_state = self.database.get_progress_upload_state(
+            experiment["experiment_uuid"]
+        )
+        self.metadata_manager.synchronize_manifest(
+            experiment_directory=experiment_directory,
+            experiment=experiment,
+            archive_states=archive_states,
+            progress_upload_state=progress_upload_state,
+        )
+
     def discover_experiment(self, experiment_directory):
         with self._lock:
             experiment_directory = Path(
@@ -281,6 +305,9 @@ class ExperimentManager:
                     )
 
             self._ensure_nomad_upload(experiment)
+
+            # The Control Center reads this manifest to display NOMAD state.
+            self.synchronize_manifest(experiment_directory)
             return is_new
 
     def get_experiments(self):
