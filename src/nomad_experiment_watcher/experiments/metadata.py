@@ -32,7 +32,7 @@ class ExperimentMetadataManager:
     def __init__(self, experiment_settings: dict | None = None):
         self.settings = experiment_settings or {}
 
-    def initialize(self, experiment_directory: Path) -> dict:
+    def initialize(self, experiment_directory: Path, existing_experiment: dict | None = None) -> dict:
         experiment_directory = Path(experiment_directory).resolve()
         progress_path = experiment_directory / _PROGRESS_FILENAME
 
@@ -72,8 +72,14 @@ class ExperimentMetadataManager:
         details_uuid = details.get("experiment_uuid")
         manifest_uuid = legacy_manifest.get("experiment_uuid")
         progress_uuid = progress_document.get("experiment_uuid")
+        database_uuid = (
+            existing_experiment.get("experiment_uuid")
+            if existing_experiment else None
+        )
         known_uuids = {
-            str(value) for value in (details_uuid, manifest_uuid, progress_uuid)
+            str(value) for value in (
+                details_uuid, manifest_uuid, progress_uuid, database_uuid
+            )
             if value
         }
         if len(known_uuids) > 1:
