@@ -72,17 +72,19 @@ class ExperimentMetadataManager:
         progress_path = experiment_directory / _PROGRESS_FILENAME
         manifest_path = experiment_directory / _MANIFEST_FILENAME
 
-        progress_document = {}
-        if progress_path.is_file():
-            try:
-                with progress_path.open("r", encoding="utf-8") as stream:
-                    progress_document = yaml.safe_load(stream) or {}
-            except yaml.YAMLError as error:
-                raise ValueError(
-                    f"Invalid orchestration progress YAML: {progress_path}"
-                ) from error
-            if not isinstance(progress_document, dict):
-                raise ValueError(f"Expected a YAML mapping in {progress_path}")
+        if not progress_path.is_file():
+            raise FileNotFoundError(
+                f"Missing required experiment progress file: {progress_path}"
+            )
+        try:
+            with progress_path.open("r", encoding="utf-8") as stream:
+                progress_document = yaml.safe_load(stream) or {}
+        except yaml.YAMLError as error:
+            raise ValueError(
+                f"Invalid orchestration progress YAML: {progress_path}"
+            ) from error
+        if not isinstance(progress_document, dict):
+            raise ValueError(f"Expected a YAML mapping in {progress_path}")
 
         # The old manifest is read before being extended so that upload IDs,
         # processing state, entry IDs and any Control Center metadata survive.
