@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,6 +21,8 @@ class ExperimentManager:
         nomad_uploader=None,
         coauthor_group_id: str | None = None,
         upload_retry_interval_seconds: float = 300,
+        nomad_factory=None,
+        nomad_client=None,
     ):
         self.database = database
         self.metadata_manager = ExperimentMetadataManager(experiment_settings)
@@ -31,6 +34,50 @@ class ExperimentManager:
         self.coauthor_group_id = coauthor_group_id
         # Track uploads for which Coauthor access has been verified.
         self._coauthor_verified_upload_ids: set[str] = set()
+        self.nomad_factory = nomad_factory
+        self.nomad_client = nomad_client
+        self._last_connection_check = 0.0
+
+    def maintain_nomad_connection(self) -> None:
+        """Health-check NOMAD and reconnect after startup or runtime outages."""
+        if self.nomad_factory is None:
+            return
+
+        now = time.monotonic()
+        interval = max(15.0, self.upload_retry_interval_seconds)
+        if now - self._last_connection_check < interval:
+            return
+        self._last_connection_check = now
+
+        if self.nomad_client is not None and self.nomad_uploader is not None:
+            try:
+                self.nomad_client.get_current_user()
+                return
+            except Exception:
+                logger.warning(
+                    "NOMAD connection is no longer healthy; attempting reconnection.",
+                    exc_info=True,
+                )
+                try:
+                    self.nomad_client.close()
+                except Exception:
+                    logger.debug("Could not close stale NOMAD client.", exc_info=True)
+                self.nomad_client = None
+                self.nomad_uploader = None
+                self._coauthor_verified_upload_ids.clear()
+
+        try:
+            client, uploader = self.nomad_factory()
+            if client is None or uploader is None:
+                return
+            self.nomad_client = client
+            self.nomad_uploader = uploader
+            self._coauthor_verified_upload_ids.clear()
+            logger.info("NOMAD connection restored; uploads are enabled.")
+        except Exception:
+            logger.exception(
+                "NOMAD reconnection failed; local monitoring will continue."
+            )
 
     def _ensure_coauthor_access(self, upload_id: str) -> None:
         """
