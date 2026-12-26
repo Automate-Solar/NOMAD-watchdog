@@ -229,18 +229,6 @@ class WatcherDatabase:
             )
             self._add_column_if_missing(
                 connection,
-                "progress_upload_state",
-                "upload_attempts",
-                "INTEGER NOT NULL DEFAULT 0",
-            )
-            self._add_column_if_missing(
-                connection,
-                "progress_upload_state",
-                "next_upload_attempt",
-                "TEXT",
-            )
-            self._add_column_if_missing(
-                connection,
                 "archive_state",
                 "upload_attempts",
                 "INTEGER NOT NULL DEFAULT 0",
@@ -720,6 +708,20 @@ class WatcherDatabase:
                         ELSE archive_state.upload_error
                     END,
 
+                    upload_attempts = CASE
+                        WHEN archive_state.source_fingerprint
+                             IS NOT excluded.source_fingerprint
+                        THEN 0
+                        ELSE archive_state.upload_attempts
+                    END,
+
+                    next_upload_attempt = CASE
+                        WHEN archive_state.source_fingerprint
+                             IS NOT excluded.source_fingerprint
+                        THEN NULL
+                        ELSE archive_state.next_upload_attempt
+                    END,
+
                     source_fingerprint = excluded.source_fingerprint,
                     source_file_count = excluded.source_file_count,
                     archive_status = excluded.archive_status,
@@ -877,6 +879,8 @@ class WatcherDatabase:
                     uploaded_checksum = ?,
                     upload_error = NULL,
                     last_uploaded = ?,
+                    upload_attempts = 0,
+                    next_upload_attempt = NULL,
                     updated_at = ?
                 WHERE experiment_uuid = ?
                   AND measurement_type = ?
