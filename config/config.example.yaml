@@ -20,7 +20,7 @@ database:
 
 logging:
   level: "INFO"
-  path: "watcher.log"
+  path: "logs/watcher.log"
 
 experiment:
   # Scientific metadata template.
