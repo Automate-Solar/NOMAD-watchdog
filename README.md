@@ -6,13 +6,14 @@ A Python service that monitors AUTOMATE-SDL experiment folders, creates measurem
 
 - Discover experiment folders in the AUTOMATE-SDL campaign → experiment → technique hierarchy.
 - Read `experiment_progress.yaml` as the authoritative experiment metadata.
+- Maintain `experiment_manifest.json` as the NOMAD operational-status file consumed by the AUTOMATE-SDL Control Center.
 - Generate and upload measurement archives, preserving the original experimental data.
 - Upload `experiment_progress.yaml` directly as a raw YAML file (not zipped or otherwise compressed).
 - Track experiment identity, NOMAD upload IDs, checksums, and retry state in local SQLite.
 - Reconnect to NOMAD after temporary server outages.
 - Keep NOMAD publishing manual.
 
-The watcher does **not** create or modify `experiment_progress.yaml`, `experiment_manifest.json`, or `experiment_details.json`. Legacy JSON files are read only during migration/recovery.
+The watcher never creates or modifies `experiment_progress.yaml`; that file belongs exclusively to orchestration. It **does** create and update `experiment_manifest.json`, which reports NOMAD upload, processing, measurement archive, and progress-file upload status to the orchestration Control Center. Legacy `experiment_details.json` is read only for migration/recovery.
 
 ## Expected data layout
 
@@ -37,7 +38,7 @@ data/
 
 Campaign folders are containers, not experiments. The watcher discovers an experiment by finding its root-level `experiment_progress.yaml` (or a legacy metadata marker during migration).
 
-Each experiment gets one NOMAD upload. Measurement archives are placed in technique-named remote directories. The uncompressed `experiment_progress.yaml` is uploaded at the root of that same NOMAD upload. The watcher checks the file checksum and uploads a new version only when the orchestrator changes the YAML.
+Each experiment gets one NOMAD upload. Measurement archives are placed in technique-named remote directories. The uncompressed `experiment_progress.yaml` is uploaded at the root of that same NOMAD upload. The watcher checks the file checksum and uploads a new version only when the orchestrator changes the YAML. Separately, `experiment_manifest.json` stays in the local experiment root for the Control Center to read; it is not packaged into the measurement archives or uploaded as experimental data.
 
 ## Configuration
 
@@ -104,7 +105,8 @@ Manual NOMAD integration scripts are separate from pytest collection. Only run t
 
 - Keep `watcher.db`; it contains NOMAD upload IDs and upload state.
 - The orchestrator owns `experiment_progress.yaml`. The watcher reads and uploads it but never edits it.
-- The watcher no longer creates new manifest/details JSON files. Existing legacy files may be read for migration.
+- The watcher creates and maintains `experiment_manifest.json` for the orchestration Control Center. It does not create or edit `experiment_progress.yaml`.
+- Legacy `experiment_details.json` is read only for migration; it is not required for new experiments.
 - Progress YAML is uploaded as a normal file with NOMAD auto-decompression disabled; it is not packaged into a ZIP.
 - Archive staging files are deleted only after remote verification and successful SQLite state updates.
 - NOMAD publication remains a separate manual operation.
