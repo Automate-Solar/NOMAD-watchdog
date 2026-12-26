@@ -192,9 +192,9 @@ def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
     database = WatcherDatabase(tmp_path / "watcher.db")
     experiment_uuid = "9f5e5a9c-7a32-4b6a-a4a0-b9c5c13b0c58"
     experiment_path = tmp_path / "data" / "Campaign" / "Experiment"
-    (experiment_path / "capture_rgb").mkdir(parents=True)
+    (experiment_path / "rgb").mkdir(parents=True)
     (experiment_path / "thorcam").mkdir()
-    (experiment_path / "capture_rgb" / "frame_a.tif").write_bytes(b"rgb-a")
+    (experiment_path / "rgb" / "frame_a.tif").write_bytes(b"rgb-a")
     (experiment_path / "thorcam" / "frame_b.tif").write_bytes(b"rgb-b")
     database.register_experiment(
         experiment_uuid=experiment_uuid,
@@ -225,5 +225,5 @@ def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
     assert archive_path.is_file()
     with zipfile.ZipFile(archive_path) as archive:
         names = set(archive.namelist())
-    assert "capture_rgb/frame_a.tif" in names
+    assert "rgb/frame_a.tif" in names
     assert "thorcam/frame_b.tif" in names
