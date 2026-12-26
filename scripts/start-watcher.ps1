@@ -1,113 +1,77 @@
-
-# ============================================================
-# NOMAD Experiment Watcher - Background Startup
-# ============================================================
+[CmdletBinding()]
+param()
 
 $ErrorActionPreference = "Stop"
 
-# Project root (parent of scripts directory)
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$RunDirectory = Join-Path $ProjectRoot "run"
+$LogDirectory = Join-Path $ProjectRoot "logs"
+$PidFile = Join-Path $RunDirectory "watcher.pid"
+$StopFile = Join-Path $RunDirectory "watcher.stop"
 
-# Python executable
-$PythonExe = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+$ApplicationLog = Join-Path $LogDirectory "watcher.log"
+$StdoutLog = Join-Path $LogDirectory "watcher-stdout.log"
+$StderrLog = Join-Path $LogDirectory "watcher-stderr.log"
+$ConfigFile = Join-Path $ProjectRoot "config\config.yaml"
 
-# Runtime and log directories
-$RunDir = Join-Path $ProjectRoot "run"
-$LogDir = Join-Path $ProjectRoot "logs"
-
-$PidFile = Join-Path $RunDir "watcher.pid"
-
-$StdOutLog = Join-Path $LogDir "watcher-console.log"
-$StdErrLog = Join-Path $LogDir "watcher-error.log"
-
-# ------------------------------------------------------------
-# 1. Validate paths
-# ------------------------------------------------------------
-
-if (!(Test-Path $PythonExe)) {
-    Write-Host "ERROR: Python executable not found:"
-    Write-Host $PythonExe
-    Write-Host "Check your virtual environment."
-    exit 1
+if (-not (Test-Path -LiteralPath $ConfigFile -PathType Leaf)) {
+    throw "Missing configuration: $ConfigFile. Copy config/config.example.yaml to config/config.yaml and edit it first."
 }
 
-New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
-New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$Python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+    $PythonCommand = Get-Command python -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $PythonCommand) {
+        throw "Python was not found. Create .venv in the project root or add Python to PATH."
+    }
+    $Python = $PythonCommand.Source
+}
 
-# ------------------------------------------------------------
-# 2. Check whether watcher is already running
-# ------------------------------------------------------------
+New-Item -ItemType Directory -Path $RunDirectory, $LogDirectory -Force | Out-Null
 
-if (Test-Path $PidFile) {
+if (Test-Path -LiteralPath $PidFile) {
+    $ExistingPidText = (Get-Content -LiteralPath $PidFile -Raw).Trim()
+    $ExistingPid = 0
 
-    $ExistingPid = Get-Content $PidFile -ErrorAction SilentlyContinue
+    if ([int]::TryParse($ExistingPidText, [ref]$ExistingPid)) {
+        $ExistingProcess = Get-Process -Id $ExistingPid -ErrorAction SilentlyContinue
 
-    if ($ExistingPid -match '^\d+$') {
+        if ($ExistingProcess) {
+            $ProcessInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $ExistingPid" -ErrorAction SilentlyContinue
+            if ($ProcessInfo -and $ProcessInfo.CommandLine -match "nomad_experiment_watcher\.main") {
+                Write-Host "NOMAD Experiment Watcher is already running (PID $ExistingPid)."
+                Write-Host "Application log: $ApplicationLog"
+                exit 0
+            }
 
-        $ExistingProcess = Get-CimInstance Win32_Process `
-            -Filter "ProcessId = $ExistingPid" `
-            -ErrorAction SilentlyContinue
-
-        if (
-            $ExistingProcess -and
-            $ExistingProcess.CommandLine -match "nomad_experiment_watcher.main"
-        ) {
-            Write-Host "NOMAD Experiment Watcher is already running."
-            Write-Host "PID: $ExistingPid"
-            exit 0
+            throw "PID $ExistingPid is active but does not identify the NOMAD watcher. Refusing to start another instance."
         }
     }
 
-    # Remove stale PID file
-    Remove-Item $PidFile -Force
+    Remove-Item -LiteralPath $PidFile -Force
 }
 
-# ------------------------------------------------------------
-# 3. Start watcher in the background
-# ------------------------------------------------------------
+# Clear stale stop requests before starting a new process.
+Remove-Item -LiteralPath $StopFile -Force -ErrorAction SilentlyContinue
 
-$Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+# The application uses this value to locate config, runtime and stop files.
+$env:NOMAD_WATCHER_HOME = $ProjectRoot
 
-Add-Content $StdOutLog "`n[$Timestamp] Starting NOMAD Experiment Watcher"
+$Process = Start-Process -FilePath $Python -ArgumentList @("-m", "nomad_experiment_watcher.main") -WorkingDirectory $ProjectRoot -WindowStyle Hidden -RedirectStandardOutput $StdoutLog -RedirectStandardError $StderrLog -PassThru
 
-try {
+# Write the PID immediately so the process can be stopped even during startup.
+Set-Content -LiteralPath $PidFile -Value $Process.Id -Encoding ASCII
 
-    $Process = Start-Process `
-        -FilePath $PythonExe `
-        -ArgumentList "-m nomad_experiment_watcher.main" `
-        -WorkingDirectory $ProjectRoot `
-        -WindowStyle Hidden `
-        -RedirectStandardOutput $StdOutLog `
-        -RedirectStandardError $StdErrLog `
-        -PassThru
+Start-Sleep -Seconds 2
+$Process.Refresh()
 
-    # Give Python a moment to initialize
-    Start-Sleep -Seconds 3
-
-    # Check whether process survived startup
-    $Process.Refresh()
-
-    if ($Process.HasExited) {
-        Write-Host "ERROR: Watcher exited during startup."
-        Write-Host "Check logs:"
-        Write-Host $StdOutLog
-        Write-Host $StdErrLog
-        exit 1
-    }
-
-    # Save process ID
-    Set-Content -Path $PidFile -Value $Process.Id
-
-    Write-Host "NOMAD Experiment Watcher started successfully."
-    Write-Host "PID: $($Process.Id)"
-    Write-Host "Application log: $ProjectRoot\logs\watcher.log"
-    Write-Host "Console log: $StdOutLog"
-    Write-Host "Error log: $StdErrLog"
-
+if ($Process.HasExited) {
+    Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+    throw "The watcher exited during startup (exit code $($Process.ExitCode)). Check $StderrLog and $ApplicationLog."
 }
-catch {
 
-    Write-Host "Failed to start NOMAD Experiment Watcher."
-    Write-Host $_.Exception.Message
-    exit 1
-}
+Write-Host "NOMAD Experiment Watcher started in the background."
+Write-Host "PID: $($Process.Id)"
+Write-Host "Application log: $ApplicationLog"
+Write-Host "Standard output: $StdoutLog"
+Write-Host "Standard error: $StderrLog"

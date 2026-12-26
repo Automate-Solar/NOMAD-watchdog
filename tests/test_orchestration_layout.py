@@ -49,7 +49,7 @@ def test_discovers_campaign_experiments_and_standalone(tmp_path):
     assert (data / "CuS_campaign") not in discovered
 
 
-def test_metadata_manager_reads_progress_without_creating_manifest(tmp_path):
+def test_metadata_manager_creates_manifest_inside_experiment_folder(tmp_path):
     experiment_dir = tmp_path / "Campaign_A" / "Experiment_001"
     _write_progress(experiment_dir, "Experiment_001")
 
@@ -62,11 +62,49 @@ def test_metadata_manager_reads_progress_without_creating_manifest(tmp_path):
     assert (experiment_dir / "experiment_progress.yaml").is_file()
     manifest_path = experiment_dir / "experiment_manifest.json"
     assert manifest_path.is_file()
-    manifest = __import__("json").loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["experiment_id"] == "Experiment_001"
+    assert manifest["experiment_status"] == "NOT_STARTED"
     assert manifest["nomad"]["upload_status"] == "NOT_CREATED"
     assert manifest["orchestration"]["progress_file"] == "experiment_progress.yaml"
     assert not (experiment_dir / "experiment_details.json").exists()
+    assert not (experiment_dir.parent / "experiment_manifest.json").exists()
+
+
+def test_manifest_status_tracks_progress_flags_on_each_sync(tmp_path):
+    experiment_dir = tmp_path / "Campaign_A" / "Experiment_Active"
+    _write_progress(experiment_dir, "Experiment_Active")
+    progress_path = experiment_dir / "experiment_progress.yaml"
+    metadata_manager = ExperimentMetadataManager({})
+    metadata = metadata_manager.initialize(experiment_dir)
+
+    progress_path.write_text(
+        "experiment_id: Experiment_Active\nprogress:\n  started: true\n  stopped: false\n  done: false\n",
+        encoding="utf-8",
+    )
+    experiment = {
+        "experiment_id": "Experiment_Active",
+        "experiment_uuid": metadata["experiment_uuid"],
+        "nomad_upload_id": None,
+        "nomad_upload_status": "NOT_CREATED",
+    }
+    manifest = metadata_manager.synchronize_manifest(
+        experiment_directory=experiment_dir,
+        experiment=experiment,
+        archive_states=[],
+    )
+    assert manifest["experiment_status"] == "RUNNING"
+
+    progress_path.write_text(
+        "experiment_id: Experiment_Active\nprogress:\n  started: true\n  stopped: false\n  done: true\n",
+        encoding="utf-8",
+    )
+    manifest = metadata_manager.synchronize_manifest(
+        experiment_directory=experiment_dir,
+        experiment=experiment,
+        archive_states=[],
+    )
+    assert manifest["experiment_status"] == "COMPLETED"
 
 
 def test_progress_identity_is_stable_without_watcher_metadata(tmp_path):

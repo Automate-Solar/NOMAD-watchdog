@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
+import time
 from pathlib import Path
 
 from watchdog.observers import Observer
@@ -9,7 +11,6 @@ from watchdog.events import FileSystemEventHandler
 
 logger = logging.getLogger(__name__)
 PROGRESS_FILENAME = "experiment_progress.yaml"
-LEGACY_MARKERS = ("experiment_details.json", "experiment_manifest.json")
 
 
 def _is_hidden_path(path: Path, root: Path) -> bool:
@@ -33,12 +34,26 @@ def discover_experiment_directories(root_directory: str | Path) -> list[Path]:
     if not root.is_dir():
         return []
 
-    found: set[Path] = set()
-    for marker in (PROGRESS_FILENAME, *LEGACY_MARKERS):
-        for marker_path in root.rglob(marker):
-            experiment_dir = marker_path.parent.resolve()
-            if not _is_hidden_path(experiment_dir, root):
-                found.add(experiment_dir)
+    # experiment_progress.yaml is the sole discovery marker. Campaign
+    # containers and legacy metadata files must never be interpreted as
+    # experiments. Each discovered directory owns its own progress file.
+    progress_roots = {
+        marker_path.parent.resolve()
+        for marker_path in root.rglob(PROGRESS_FILENAME)
+        if not _is_hidden_path(marker_path.parent.resolve(), root)
+    }
+
+    # If a progress marker exists on a parent as well as in nested experiment
+    # folders, keep only the deepest marked folders.
+    found = {
+        candidate
+        for candidate in progress_roots
+        if not any(
+            candidate in other.parents
+            for other in progress_roots
+            if other != candidate
+        )
+    }
 
     return sorted(found, key=lambda item: str(item).casefold())
 
@@ -53,7 +68,6 @@ class ExperimentFolderHandler(FileSystemEventHandler):
         if _is_hidden_path(path, self.root_directory):
             return
 
-        # A progress file event identifies the experiment directly.
         if path.is_file() and path.name == PROGRESS_FILENAME:
             candidates = [path.parent]
         else:
@@ -65,7 +79,18 @@ class ExperimentFolderHandler(FileSystemEventHandler):
                     break
                 current = current.parent
 
+        # Filesystem events can arrive for a progress file in a campaign
+        # container too. Apply the same deepest-progress-root rule used by
+        # periodic scans before allowing metadata creation.
+        valid_roots = set(discover_experiment_directories(self.root_directory))
         for experiment_dir in candidates:
+            experiment_dir = experiment_dir.resolve()
+            if experiment_dir not in valid_roots:
+                logger.debug(
+                    "Ignoring progress marker in a campaign/container directory: %s",
+                    experiment_dir,
+                )
+                continue
             try:
                 self.experiment_manager.discover_experiment(experiment_dir)
             except Exception:
@@ -146,9 +171,34 @@ class FolderMonitor:
             self.observer.start()
             logger.info("Recursive filesystem event monitoring enabled.")
 
+        # The PowerShell stop script creates this file to request a clean
+        # shutdown. The launcher sets NOMAD_WATCHER_HOME to the project root.
+        project_root = Path(
+            os.getenv("NOMAD_WATCHER_HOME", Path.cwd())
+        ).expanduser().resolve()
+        stop_file = project_root / "run" / "watcher.stop"
+
         self.scan_directory()
-        while not self.stop_event.wait(self.scan_interval_seconds):
-            self.scan_directory()
+        next_scan = time.monotonic() + self.scan_interval_seconds
+
+        while not self.stop_event.is_set():
+            if stop_file.is_file():
+                logger.info("Background stop request detected: %s", stop_file)
+                self.stop()
+                break
+
+            wait_seconds = min(
+                1.0,
+                max(0.0, next_scan - time.monotonic()),
+            )
+            self.stop_event.wait(wait_seconds)
+
+            if (
+                not self.stop_event.is_set()
+                and time.monotonic() >= next_scan
+            ):
+                self.scan_directory()
+                next_scan = time.monotonic() + self.scan_interval_seconds
 
     def stop(self):
         logger.info("Stopping experiment folder monitor.")
