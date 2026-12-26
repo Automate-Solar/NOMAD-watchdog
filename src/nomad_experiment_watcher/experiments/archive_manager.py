@@ -325,6 +325,7 @@ class ArchiveManager:
         files: list[Path],
         archive_path: str | Path,
         expected_fingerprint: str,
+        source_directories: list[Path] | None = None,
     ) -> str | None:
         """
         Generate a ZIP archive safely.
@@ -414,9 +415,14 @@ class ArchiveManager:
             # 3. Recheck source fingerprint
             # ------------------------------------------------------
 
-            current_files = self.collect_files(
-                measurement_directory
-            )
+            if source_directories is None:
+                current_files = self.collect_files(measurement_directory)
+            else:
+                current_files = [
+                    source_file
+                    for source_directory in source_directories
+                    for source_file in self.collect_files(source_directory)
+                ]
 
             current_fingerprint = self.calculate_fingerprint(
                 measurement_directory,
@@ -1036,6 +1042,7 @@ class ArchiveManager:
             files=files,
             archive_path=archive_path,
             expected_fingerprint=fingerprint,
+            source_directories=source_directories,
         )
 
         if checksum is None:
