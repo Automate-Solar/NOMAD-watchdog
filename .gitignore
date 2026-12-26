@@ -1,27 +1,33 @@
-
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
 venv/
+build/
+dist/
+*.egg-info/
+*.bak
 
+# Local application state and runtime files
+watcher.db
+watcher.db-shm
+watcher.db-wal
 database/*.db
 database/*.db-shm
 database/*.db-wal
-
+run/*.pid
 logs/
 *.log
+archive_cache/
 
+# Local secrets/configuration
 .env
 .env.*
 !.env.example
+config/config.local.yaml
+
+# Local experimental data
+Experimental_Data/*
+data/*
 .vscode/
 .idea/
-
-Experimental_Data/*
-archive_cache/*
-- composition maps from sputter.txt
-
-config/*
-
-build/*
