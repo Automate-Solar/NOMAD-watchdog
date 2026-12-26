@@ -218,8 +218,12 @@ class ExperimentManager:
                 experiment_directory.name,
             )
 
-            metadata = self.metadata_manager.initialize(
+            existing_experiment = self.database.get_experiment_by_path(
                 experiment_directory
+            )
+            metadata = self.metadata_manager.initialize(
+                experiment_directory,
+                existing_experiment=existing_experiment,
             )
 
             is_new = self.database.register_experiment(
