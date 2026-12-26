@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import zipfile
 
 import yaml
@@ -56,7 +57,12 @@ def test_metadata_manager_reads_progress_without_creating_manifest(tmp_path):
     assert metadata["progress_path"] == experiment_dir / "experiment_progress.yaml"
     assert len(metadata["experiment_uuid"]) == 36
     assert (experiment_dir / "experiment_progress.yaml").is_file()
-    assert not (experiment_dir / "experiment_manifest.json").exists()
+    manifest_path = experiment_dir / "experiment_manifest.json"
+    assert manifest_path.is_file()
+    manifest = __import__("json").loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["experiment_id"] == "Experiment_001"
+    assert manifest["nomad"]["upload_status"] == "NOT_CREATED"
+    assert manifest["orchestration"]["progress_file"] == "experiment_progress.yaml"
     assert not (experiment_dir / "experiment_details.json").exists()
 
 
@@ -237,3 +243,51 @@ progress: {}
     assert "thorcam/frame_b.tif" in names
     assert "experiment_progress.yaml" not in names
     assert "XRD/pattern.xy" not in names
+
+
+def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
+    experiment_dir = tmp_path / "Campaign_A" / "Experiment_003"
+    _write_progress(experiment_dir, "Experiment_003")
+    manager = ExperimentMetadataManager(
+        {"expected_measurements": ["RGB", "XRD"]}
+    )
+    metadata = manager.initialize(experiment_dir)
+
+    manifest = manager.synchronize_manifest(
+        experiment_directory=experiment_dir,
+        experiment={
+            "experiment_id": "Experiment_003",
+            "experiment_uuid": metadata["experiment_uuid"],
+            "nomad_upload_id": "nomad-upload-123",
+            "nomad_upload_status": "CREATED",
+            "nomad_upload_error": None,
+            "nomad_upload_attempted_at": "2026-12-26T10:00:00+00:00",
+            "processing_status": "PROCESSING",
+        },
+        archive_states=[
+            {
+                "measurement_type": "RGB",
+                "source_file_count": 2,
+                "upload_status": "UPLOADED",
+                "uploaded_checksum": "abc",
+                "archive_checksum": "abc",
+                "archive_status": "GENERATED",
+                "archive_path": "/cache/Experiment_003.rgbzip",
+                "last_uploaded": "2026-12-26T10:01:00+00:00",
+                "upload_error": None,
+            }
+        ],
+        progress_upload_state={
+            "upload_status": "UPLOADED",
+            "upload_error": None,
+            "last_uploaded": "2026-12-26T10:02:00+00:00",
+        },
+    )
+
+    assert manifest["nomad"]["upload_id"] == "nomad-upload-123"
+    assert manifest["nomad"]["upload_status"] == "UPLOADED"
+    assert manifest["nomad"]["processing_status"] == "PROCESSING"
+    assert manifest["measurements"]["RGB"]["uploaded"] is True
+    assert manifest["measurements"]["XRD"]["upload_status"] == "NOT_DETECTED"
+    assert manifest["orchestration"]["progress_file_upload_status"] == "UPLOADED"
+    assert manifest["orchestration"]["progress_file_last_uploaded"]
