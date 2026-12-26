@@ -3,14 +3,12 @@ import zipfile
 
 import yaml
 
-from nomad_experiment_watcher.experiments.metadata import (
-    ExperimentMetadataManager,
-)
+from nomad_experiment_watcher.database import WatcherDatabase
+from nomad_experiment_watcher.experiments.archive_manager import ArchiveManager
+from nomad_experiment_watcher.experiments.metadata import ExperimentMetadataManager
 from nomad_experiment_watcher.monitoring.folder_monitor import (
     discover_experiment_directories,
 )
-from nomad_experiment_watcher.database import WatcherDatabase
-from nomad_experiment_watcher.experiments.archive_manager import ArchiveManager
 
 
 def _write_progress(path: Path, experiment_id: str) -> None:
@@ -44,7 +42,7 @@ def test_discovers_campaign_experiments_and_standalone(tmp_path):
     discovered = set(discover_experiment_directories(data))
 
     assert discovered == {campaign_exp.resolve(), standalone_exp.resolve()}
-    assert data / "CuS_campaign" not in discovered
+    assert (data / "CuS_campaign") not in discovered
 
 
 def test_metadata_manager_reads_progress_without_creating_manifest(tmp_path):
@@ -142,7 +140,12 @@ def test_progress_yaml_is_uploaded_raw_and_only_when_changed(tmp_path):
     )
     database.set_nomad_upload_id(experiment_uuid, "upload-test")
     progress_path = experiment_path / "experiment_progress.yaml"
-    progress_path.write_text("schema_version: '2.0'\nprogress: {}\n", encoding="utf-8")
+    progress_path.write_text(
+        """schema_version: '2.0'
+progress: {}
+""",
+        encoding="utf-8",
+    )
 
     class FakeUploader:
         def __init__(self):
@@ -173,7 +176,10 @@ def test_progress_yaml_is_uploaded_raw_and_only_when_changed(tmp_path):
     assert database.get_progress_upload_state(experiment_uuid)["upload_status"] == "UPLOADED"
 
     progress_path.write_text(
-        "schema_version: '2.0'\nprogress:\n  started: true\n",
+        """schema_version: '2.0'
+progress:
+  started: true
+""",
         encoding="utf-8",
     )
     archive_manager.upload_progress_file_if_needed(
