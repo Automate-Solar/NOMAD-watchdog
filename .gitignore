@@ -16,6 +16,7 @@ database/*.db
 database/*.db-shm
 database/*.db-wal
 run/*.pid
+run/*.stop
 logs/
 *.log
 archive_cache/
