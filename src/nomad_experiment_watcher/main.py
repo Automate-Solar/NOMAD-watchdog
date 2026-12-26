@@ -207,9 +207,14 @@ def initialize_nomad(config, logger):
             "NOMAD initialization failed."
         )
 
-        if nomad_client is not None:
+        active_nomad_client = (
+            experiment_manager.nomad_client
+            if experiment_manager is not None and experiment_manager.nomad_client is not None
+            else nomad_client
+        )
+        if active_nomad_client is not None:
             try:
-                nomad_client.close()
+                active_nomad_client.close()
             except Exception:
                 logger.exception(
                     "Could not close NOMAD client."
@@ -327,6 +332,7 @@ def main():
     nomad_client = None
     nomad_uploader = None
     monitor = None
+    experiment_manager = None
 
     try:
 
@@ -401,6 +407,8 @@ def main():
             upload_retry_interval_seconds=float(
                 nomad_settings.get("upload_retry_interval_seconds", 300)
             ),
+            nomad_factory=lambda: initialize_nomad(config, logger),
+            nomad_client=nomad_client,
         )
 
         logger.info(
