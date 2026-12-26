@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -227,6 +227,30 @@ class WatcherDatabase:
                 "last_uploaded",
                 "TEXT",
             )
+            self._add_column_if_missing(
+                connection,
+                "progress_upload_state",
+                "upload_attempts",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._add_column_if_missing(
+                connection,
+                "progress_upload_state",
+                "next_upload_attempt",
+                "TEXT",
+            )
+            self._add_column_if_missing(
+                connection,
+                "archive_state",
+                "upload_attempts",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._add_column_if_missing(
+                connection,
+                "archive_state",
+                "next_upload_attempt",
+                "TEXT",
+            )
 
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS progress_upload_state (
@@ -237,6 +261,8 @@ class WatcherDatabase:
                     upload_status TEXT NOT NULL DEFAULT 'NOT_UPLOADED',
                     upload_error TEXT,
                     last_uploaded TEXT,
+                    upload_attempts INTEGER NOT NULL DEFAULT 0,
+                    next_upload_attempt TEXT,
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (experiment_uuid)
                         REFERENCES experiments(experiment_uuid)
@@ -576,6 +602,8 @@ class WatcherDatabase:
                     uploaded_checksum = ?,
                     upload_error = NULL,
                     last_uploaded = ?,
+                    upload_attempts = 0,
+                    next_upload_attempt = NULL,
                     updated_at = ?
                 WHERE experiment_uuid = ?
                 """,
@@ -874,32 +902,47 @@ class WatcherDatabase:
         experiment_uuid: str,
         measurement_type: str,
         error_message: str,
+        retry_base_seconds: float = 60,
+        retry_max_seconds: float = 3600,
     ) -> None:
-        """Record a failed upload attempt."""
-        now = utc_now()
-
+        """Record failure and schedule a capped exponential retry."""
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
         with self.connection() as connection:
-            cursor = connection.execute(
+            row = connection.execute(
+                """
+                SELECT upload_attempts FROM archive_state
+                WHERE experiment_uuid = ? AND measurement_type = ?
+                """,
+                (experiment_uuid, measurement_type),
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    "Cannot mark archive upload as failed: archive "
+                    f"state not found for {experiment_uuid} / {measurement_type}"
+                )
+            attempts = int(row["upload_attempts"] or 0) + 1
+            delay = min(
+                max(1.0, float(retry_base_seconds)) * (2 ** min(attempts - 1, 16)),
+                max(1.0, float(retry_max_seconds)),
+            )
+            next_attempt = (now_dt + timedelta(seconds=delay)).isoformat()
+            connection.execute(
                 """
                 UPDATE archive_state
-                SET
-                    upload_status = 'FAILED',
+                SET upload_status = 'FAILED',
                     upload_error = ?,
+                    upload_attempts = ?,
+                    next_upload_attempt = ?,
                     updated_at = ?
-                WHERE experiment_uuid = ?
-                  AND measurement_type = ?
+                WHERE experiment_uuid = ? AND measurement_type = ?
                 """,
                 (
                     str(error_message)[:4000],
+                    attempts,
+                    next_attempt,
                     now,
                     experiment_uuid,
                     measurement_type,
                 ),
             )
-
-            if cursor.rowcount == 0:
-                raise ValueError(
-                    "Cannot mark archive upload as failed: archive "
-                    f"state not found for {experiment_uuid} / "
-                    f"{measurement_type}"
-                )
