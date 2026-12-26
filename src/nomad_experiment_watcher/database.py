@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -227,6 +227,36 @@ class WatcherDatabase:
                 "last_uploaded",
                 "TEXT",
             )
+            self._add_column_if_missing(
+                connection,
+                "archive_state",
+                "upload_attempts",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._add_column_if_missing(
+                connection,
+                "archive_state",
+                "next_upload_attempt",
+                "TEXT",
+            )
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS progress_upload_state (
+                    experiment_uuid TEXT PRIMARY KEY,
+                    file_path TEXT NOT NULL,
+                    file_checksum TEXT,
+                    uploaded_checksum TEXT,
+                    upload_status TEXT NOT NULL DEFAULT 'NOT_UPLOADED',
+                    upload_error TEXT,
+                    last_uploaded TEXT,
+                    upload_attempts INTEGER NOT NULL DEFAULT 0,
+                    next_upload_attempt TEXT,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (experiment_uuid)
+                        REFERENCES experiments(experiment_uuid)
+                        ON DELETE CASCADE
+                )
+            """)
 
             # Indexes.
             connection.execute("""
@@ -481,6 +511,145 @@ class WatcherDatabase:
             )
 
     # ------------------------------------------------------------------
+    # ORCHESTRATION PROGRESS FILE UPLOAD STATE
+    # ------------------------------------------------------------------
+
+    def get_progress_upload_state(self, experiment_uuid: str) -> dict | None:
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM progress_upload_state WHERE experiment_uuid = ?",
+                (experiment_uuid,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def prepare_progress_upload(
+        self,
+        experiment_uuid: str,
+        file_path: str | Path,
+        file_checksum: str,
+    ) -> None:
+        """Record the current progress-file version, resetting upload state on change."""
+        now = utc_now()
+        with self.connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO progress_upload_state (
+                    experiment_uuid, file_path, file_checksum,
+                    uploaded_checksum, upload_status, upload_error,
+                    last_uploaded, updated_at
+                )
+                VALUES (?, ?, ?, NULL, 'NOT_UPLOADED', NULL, NULL, ?)
+                ON CONFLICT(experiment_uuid) DO UPDATE SET
+                    file_path = excluded.file_path,
+                    upload_status = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN 'NOT_UPLOADED'
+                        ELSE progress_upload_state.upload_status
+                    END,
+                    uploaded_checksum = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN NULL
+                        ELSE progress_upload_state.uploaded_checksum
+                    END,
+                    upload_error = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN NULL
+                        ELSE progress_upload_state.upload_error
+                    END,
+                    upload_attempts = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN 0
+                        ELSE progress_upload_state.upload_attempts
+                    END,
+                    next_upload_attempt = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN NULL
+                        ELSE progress_upload_state.next_upload_attempt
+                    END,
+                    file_checksum = excluded.file_checksum,
+                    updated_at = excluded.updated_at
+                """,
+                (experiment_uuid, str(Path(file_path).resolve()), file_checksum, now),
+            )
+
+    def mark_progress_upload_started(self, experiment_uuid: str) -> None:
+        with self.connection() as connection:
+            connection.execute(
+                """
+                UPDATE progress_upload_state
+                SET upload_status = 'UPLOADING',
+                    upload_error = NULL,
+                    updated_at = ?
+                WHERE experiment_uuid = ?
+                """,
+                (utc_now(), experiment_uuid),
+            )
+
+    def mark_progress_uploaded(
+        self, experiment_uuid: str, uploaded_checksum: str
+    ) -> None:
+        now = utc_now()
+        with self.connection() as connection:
+            connection.execute(
+                """
+                UPDATE progress_upload_state
+                SET upload_status = 'UPLOADED',
+                    uploaded_checksum = ?,
+                    upload_error = NULL,
+                    last_uploaded = ?,
+                    upload_attempts = 0,
+                    next_upload_attempt = NULL,
+                    updated_at = ?
+                WHERE experiment_uuid = ?
+                """,
+                (uploaded_checksum, now, now, experiment_uuid),
+            )
+
+    def mark_progress_upload_failed(
+        self,
+        experiment_uuid: str,
+        error_message: str,
+        retry_base_seconds: float = 60,
+        retry_max_seconds: float = 3600,
+    ) -> None:
+        now_dt = datetime.now(timezone.utc)
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT upload_attempts FROM progress_upload_state WHERE experiment_uuid = ?",
+                (experiment_uuid,),
+            ).fetchone()
+            if row is None:
+                return
+            attempts = int(row["upload_attempts"] or 0) + 1
+            delay = min(
+                max(1.0, float(retry_base_seconds)) * (2 ** min(attempts - 1, 16)),
+                max(1.0, float(retry_max_seconds)),
+            )
+            connection.execute(
+                """
+                UPDATE progress_upload_state
+                SET upload_status = 'FAILED',
+                    upload_error = ?,
+                    upload_attempts = ?,
+                    next_upload_attempt = ?,
+                    updated_at = ?
+                WHERE experiment_uuid = ?
+                """,
+                (
+                    str(error_message)[:4000],
+                    attempts,
+                    (now_dt + timedelta(seconds=delay)).isoformat(),
+                    now_dt.isoformat(),
+                    experiment_uuid,
+                ),
+            )
+
+    # ------------------------------------------------------------------
     # ARCHIVE STATE MANAGEMENT
     # ------------------------------------------------------------------
 
@@ -573,6 +742,20 @@ class WatcherDatabase:
                              IS NOT excluded.source_fingerprint
                         THEN NULL
                         ELSE archive_state.upload_error
+                    END,
+
+                    upload_attempts = CASE
+                        WHEN archive_state.source_fingerprint
+                             IS NOT excluded.source_fingerprint
+                        THEN 0
+                        ELSE archive_state.upload_attempts
+                    END,
+
+                    next_upload_attempt = CASE
+                        WHEN archive_state.source_fingerprint
+                             IS NOT excluded.source_fingerprint
+                        THEN NULL
+                        ELSE archive_state.next_upload_attempt
                     END,
 
                     source_fingerprint = excluded.source_fingerprint,
@@ -732,6 +915,8 @@ class WatcherDatabase:
                     uploaded_checksum = ?,
                     upload_error = NULL,
                     last_uploaded = ?,
+                    upload_attempts = 0,
+                    next_upload_attempt = NULL,
                     updated_at = ?
                 WHERE experiment_uuid = ?
                   AND measurement_type = ?
@@ -757,32 +942,47 @@ class WatcherDatabase:
         experiment_uuid: str,
         measurement_type: str,
         error_message: str,
+        retry_base_seconds: float = 60,
+        retry_max_seconds: float = 3600,
     ) -> None:
-        """Record a failed upload attempt."""
-        now = utc_now()
-
+        """Record failure and schedule a capped exponential retry."""
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
         with self.connection() as connection:
-            cursor = connection.execute(
+            row = connection.execute(
+                """
+                SELECT upload_attempts FROM archive_state
+                WHERE experiment_uuid = ? AND measurement_type = ?
+                """,
+                (experiment_uuid, measurement_type),
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    "Cannot mark archive upload as failed: archive "
+                    f"state not found for {experiment_uuid} / {measurement_type}"
+                )
+            attempts = int(row["upload_attempts"] or 0) + 1
+            delay = min(
+                max(1.0, float(retry_base_seconds)) * (2 ** min(attempts - 1, 16)),
+                max(1.0, float(retry_max_seconds)),
+            )
+            next_attempt = (now_dt + timedelta(seconds=delay)).isoformat()
+            connection.execute(
                 """
                 UPDATE archive_state
-                SET
-                    upload_status = 'FAILED',
+                SET upload_status = 'FAILED',
                     upload_error = ?,
+                    upload_attempts = ?,
+                    next_upload_attempt = ?,
                     updated_at = ?
-                WHERE experiment_uuid = ?
-                  AND measurement_type = ?
+                WHERE experiment_uuid = ? AND measurement_type = ?
                 """,
                 (
                     str(error_message)[:4000],
+                    attempts,
+                    next_attempt,
                     now,
                     experiment_uuid,
                     measurement_type,
                 ),
             )
-
-            if cursor.rowcount == 0:
-                raise ValueError(
-                    "Cannot mark archive upload as failed: archive "
-                    f"state not found for {experiment_uuid} / "
-                    f"{measurement_type}"
-                )

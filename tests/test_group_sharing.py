@@ -40,7 +40,7 @@ from nomad_experiment_watcher.nomad.uploader import (
 
 
 # Existing Uppsala group UUID.
-GROUP_ID = "XkD92ekBRHyPLX8vD3gPdA"
+GROUP_ID = os.getenv("NOMAD_TEST_COAUTHOR_GROUP_ID", "").strip()
 
 
 # ============================================================
@@ -205,6 +205,10 @@ def main():
 
     if not upload_id:
         parser.error("Upload ID cannot be empty.")
+    if not GROUP_ID:
+        parser.error(
+            "Set NOMAD_TEST_COAUTHOR_GROUP_ID before running this manual test."
+        )
 
     client = None
 
