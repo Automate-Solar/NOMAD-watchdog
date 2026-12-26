@@ -5,6 +5,7 @@ A Python service that monitors AUTOMATE-SDL experiment folders, creates measurem
 ## Responsibilities
 
 - Discover experiment folders in the AUTOMATE-SDL campaign → experiment → technique hierarchy.
+- Match technique folders by their trailing type suffix, allowing descriptive names such as `CuS_sample_001_rgb` and repeated techniques such as `CuS_sample_001_rgb_02`.
 - Read `experiment_progress.yaml` as the authoritative experiment metadata.
 - Maintain `experiment_manifest.json` as the NOMAD operational-status file consumed by the AUTOMATE-SDL Control Center.
 - Generate and upload measurement archives, preserving the original experimental data.
