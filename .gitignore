@@ -24,6 +24,7 @@ archive_cache/
 .env
 .env.*
 !.env.example
+config/config.yaml
 config/config.local.yaml
 
 # Local experimental data
