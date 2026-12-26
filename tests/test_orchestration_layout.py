@@ -1,4 +1,5 @@
 from pathlib import Path
+import zipfile
 
 import yaml
 
@@ -179,3 +180,44 @@ def test_progress_yaml_is_uploaded_raw_and_only_when_changed(tmp_path):
         experiment_uuid, experiment_path
     )
     assert len(uploader.calls) == 2
+
+
+def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
+    database = WatcherDatabase(tmp_path / "watcher.db")
+    experiment_uuid = "9f5e5a9c-7a32-4b6a-a4a0-b9c5c13b0c58"
+    experiment_path = tmp_path / "data" / "Campaign" / "Experiment"
+    (experiment_path / "capture_rgb").mkdir(parents=True)
+    (experiment_path / "thorcam").mkdir()
+    (experiment_path / "capture_rgb" / "frame_a.tif").write_bytes(b"rgb-a")
+    (experiment_path / "thorcam" / "frame_b.tif").write_bytes(b"rgb-b")
+    database.register_experiment(
+        experiment_uuid=experiment_uuid,
+        experiment_id="Experiment",
+        local_path=experiment_path,
+    )
+
+    manager = ArchiveManager(
+        database=database,
+        measurement_types={"RGB": ".rgbzip"},
+        measurement_folder_suffixes={"RGB": ["rgb", "thorcam"]},
+        quiet_period_seconds=0,
+        stability_period_seconds=0,
+    )
+    for _ in range(3):
+        manager.process_measurement(
+            experiment_uuid=experiment_uuid,
+            experiment_directory=experiment_path,
+            measurement_type="RGB",
+            extension=".rgbzip",
+        )
+
+    archive_path = (
+        experiment_path
+        / ".nomad_upload_staging"
+        / "Experiment.rgbzip"
+    )
+    assert archive_path.is_file()
+    with zipfile.ZipFile(archive_path) as archive:
+        names = set(archive.namelist())
+    assert "capture_rgb/frame_a.tif" in names
+    assert "thorcam/frame_b.tif" in names
