@@ -4,10 +4,10 @@ A Python-based tool for monitoring experimental-data folders, organizing measure
 
 ## Features
 
-- Detects and registers experiment folders.
+- Detects experiments in the orchestrator's campaign → experiment → technique hierarchy, including standalone experiments.\n- Reads the orchestrator-owned `experiment_progress.yaml`; does not create or edit experiment metadata files.
 - Maintains experiment and upload state in a local SQLite database.
 - Creates measurement archives for supported data types.
-- Uploads archives to NOMAD and verifies upload status.
+- Uploads measurement archives and the raw `experiment_progress.yaml` file to NOMAD, with remote verification.\n- Uploads the progress YAML as a normal file, without wrapping or compressing it.
 - Applies configured NOMAD Coauthor-group access.
 - Retries eligible upload operations and records activity in logs.
 
@@ -21,7 +21,7 @@ nomad-experiment-watcher/
 │   └── watcher.db              # Local SQLite state database (created at runtime)
 ├── docs/
 │   └── windows-background-service.md
-├── Experimental_Data/          # Experiment folders monitored by the watcher
+├── data/                       # Orchestrator-owned campaign/experiment data
 ├── logs/                       # Runtime logs
 ├── src/
 │   └── nomad_experiment_watcher/
@@ -71,7 +71,7 @@ From the repository root, with the virtual environment activated:
 python -m nomad_experiment_watcher.main
 ```
 
-The watcher reads its settings from `config/config.yaml`, uses the project-root `.env` for credentials, and monitors the configured experiment directories.
+The watcher reads its settings from `config/config.yaml`, loads the configured environment file and PAT variable, and monitors the configured data root. For AUTOMATE-SDL, the data root contains campaign folders, each of which contains experiment folders; standalone experiments live under `data/standalone/`. Each experiment must contain the orchestrator-generated `experiment_progress.yaml`.
 
 ## Run automatically on Windows
 
@@ -81,8 +81,8 @@ See [`docs/windows-background-service.md`](docs/windows-background-service.md) f
 
 ## Important data and security notes
 
-- Back up `database/watcher.db`; it stores local watcher state and upload tracking.
-- Do not delete the database or archive cache as a routine troubleshooting step.
+- Back up `watcher.db`; it stores local watcher state, NOMAD upload IDs, archive checksums and progress-file upload state.
+- Do not delete the database as a routine troubleshooting step; it contains NOMAD upload IDs and retry state.\n- `experiment_progress.yaml` is generated and maintained by AUTOMATE-SDL. The watcher reads it and uploads the raw YAML file; do not edit it through the watcher.\n- The watcher no longer creates `experiment_manifest.json` or `experiment_details.json`. Existing legacy JSON files are read only for migration/recovery.
 - Keep `.env` out of version control.
 - Keep the computer awake and connected to the network while experiments are being monitored.
 - NOMAD publishing remains a separate, manual step.
