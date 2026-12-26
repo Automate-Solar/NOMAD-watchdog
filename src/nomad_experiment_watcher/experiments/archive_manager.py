@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -20,6 +21,42 @@ TEMPORARY_SUFFIXES = {
     ".partial",
     ".crdownload",
 }
+
+
+def _normalise_folder_name(value: str) -> str:
+    """Normalize descriptive orchestration folder names for suffix matching."""
+    return re.sub(r"[^a-z0-9]+", "_", str(value).casefold()).strip("_")
+
+
+def _matches_measurement_folder(
+    folder_name: str,
+    measurement_type: str,
+    configured_suffixes: tuple[str, ...] = (),
+) -> bool:
+    """Match a technique folder by its trailing type token, not its full name.
+
+    Orchestration permits descriptive experiment_type names and repeated
+    occurrences (for example, 'CuS_sample_01_rgb' or 'RGB_capture_02').
+    The final type token is recognized after underscores, spaces or hyphens.
+    """
+    normalized_name = _normalise_folder_name(folder_name)
+    if not normalized_name:
+        return False
+
+    # Orchestration appends _02, _03, ... for repeated techniques.
+    normalized_name = re.sub(r"_\d{2,}$", "", normalized_name)
+
+    aliases = {measurement_type, *configured_suffixes}
+    for alias in aliases:
+        normalized_alias = _normalise_folder_name(alias)
+        if not normalized_alias:
+            continue
+        if (
+            normalized_name == normalized_alias
+            or normalized_name.endswith(f"_{normalized_alias}")
+        ):
+            return True
+    return False
 
 
 class ArchiveManager:
@@ -842,16 +879,15 @@ class ArchiveManager:
             path for path in experiment_directory.iterdir()
             if path.is_dir()
         ]
-        exact_matches = [
-            path for path in child_directories
-            if path.name.casefold() == measurement_type.casefold()
-        ]
-        suffix_matches = [
-            path for path in child_directories
-            if suffixes and path.name.casefold().endswith(suffixes)
-        ]
         source_directories = sorted(
-            set(exact_matches + suffix_matches),
+            (
+                path for path in child_directories
+                if _matches_measurement_folder(
+                    path.name,
+                    measurement_type,
+                    suffixes,
+                )
+            ),
             key=lambda path: path.name.casefold(),
         )
 
