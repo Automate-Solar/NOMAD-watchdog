@@ -199,7 +199,9 @@ def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
     (experiment_path / "XRD").mkdir()
     (experiment_path / "XRD" / "pattern.xy").write_bytes(b"xrd")
     (experiment_path / "experiment_progress.yaml").write_text(
-        "schema_version: '2.0'\\nprogress: {}\\n",
+        """schema_version: '2.0'
+progress: {}
+""",
         encoding="utf-8",
     )
     database.register_experiment(
