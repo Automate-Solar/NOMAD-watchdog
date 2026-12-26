@@ -148,9 +148,21 @@ def initialize_nomad(config, logger):
         )
 
         # IMPORTANT: Explicitly pass the configured URL.
-        # The PAT is still read from NOMAD_PAT.
+        token_env_var = str(
+            nomad_settings.get("token_env_var", "NOMAD_PAT")
+        ).strip()
+        token = os.getenv(token_env_var)
+        if not token:
+            raise ValueError(
+                f"{token_env_var} is not configured. "
+                "Check the configured env_file and token_env_var."
+            )
+
         nomad_client = NomadClient(
             base_url=base_url,
+            token=token,
+            timeout=float(nomad_settings.get("request_timeout_seconds", 30)),
+            verify_ssl=bool(nomad_settings.get("verify_ssl", True)),
         )
 
         logger.info("NOMAD client initialized.")
@@ -181,10 +193,10 @@ def initialize_nomad(config, logger):
         # Verify connectivity and authentication
         # --------------------------------------------------
 
-        nomad_client.get_info()
+        nomad_client.get_current_user()
 
         logger.info(
-            "NOMAD server connection and authentication "
+            "NOMAD server connectivity and PAT authentication "
             "verified successfully."
         )
 
@@ -277,24 +289,22 @@ def main():
 
     print(f"Project root: {project_root}")
 
-    # Load environment variables from the project root.
-    env_path = project_root / ".env"
-    
+    config_path = project_root / "config" / "config.yaml"
+    print(f"Configuration file: {config_path}")
+    config = load_config(config_path)
+
+    # The environment file and PAT variable are configurable. Resolve
+    # relative env-file paths against the project root.
+    nomad_settings = config.nomad_settings or {}
+    env_path = Path(nomad_settings.get("env_file", ".env")).expanduser()
+    if not env_path.is_absolute():
+        env_path = project_root / env_path
+
     if env_path.is_file():
-        load_dotenv(
-            dotenv_path=env_path,
-            override=False,
-        )
+        load_dotenv(dotenv_path=env_path, override=False)
         print(f"Environment file loaded: {env_path}")
     else:
         print(f"WARNING: .env file not found: {env_path}")
-    
-    config_path = (
-        project_root / "config" / "config.yaml"
-    )
-    
-    print(f"Configuration file: {config_path}")
-    config = load_config(config_path)
 
     setup_logging(config)
 
@@ -388,6 +398,9 @@ def main():
             # is created, and retry for existing uploads when
             # an earlier assignment attempt failed.
             coauthor_group_id=coauthor_group_id,
+            upload_retry_interval_seconds=float(
+                nomad_settings.get("upload_retry_interval_seconds", 300)
+            ),
         )
 
         logger.info(
