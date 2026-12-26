@@ -196,6 +196,12 @@ def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
     (experiment_path / "thorcam").mkdir()
     (experiment_path / "rgb" / "frame_a.tif").write_bytes(b"rgb-a")
     (experiment_path / "thorcam" / "frame_b.tif").write_bytes(b"rgb-b")
+    (experiment_path / "XRD").mkdir()
+    (experiment_path / "XRD" / "pattern.xy").write_bytes(b"xrd")
+    (experiment_path / "experiment_progress.yaml").write_text(
+        "schema_version: '2.0'\\nprogress: {}\\n",
+        encoding="utf-8",
+    )
     database.register_experiment(
         experiment_uuid=experiment_uuid,
         experiment_id="Experiment",
@@ -227,3 +233,5 @@ def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
         names = set(archive.namelist())
     assert "rgb/frame_a.tif" in names
     assert "thorcam/frame_b.tif" in names
+    assert "experiment_progress.yaml" not in names
+    assert "XRD/pattern.xy" not in names
