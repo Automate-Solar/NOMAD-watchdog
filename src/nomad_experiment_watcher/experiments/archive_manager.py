@@ -828,22 +828,26 @@ class ArchiveManager:
             experiment_directory
         ).resolve()
 
-        exact_directory = experiment_directory / measurement_type
-        if exact_directory.is_dir():
-            source_directories = [exact_directory]
-        else:
-            suffixes = self.measurement_folder_suffixes.get(
-                measurement_type,
-                (),
-            )
-            source_directories = sorted(
-                (
-                    path for path in experiment_directory.iterdir()
-                    if path.is_dir()
-                    and path.name.casefold().endswith(suffixes)
-                ),
-                key=lambda path: path.name.casefold(),
-            ) if suffixes else []
+        suffixes = self.measurement_folder_suffixes.get(
+            measurement_type,
+            (),
+        )
+        child_directories = [
+            path for path in experiment_directory.iterdir()
+            if path.is_dir()
+        ]
+        exact_matches = [
+            path for path in child_directories
+            if path.name.casefold() == measurement_type.casefold()
+        ]
+        suffix_matches = [
+            path for path in child_directories
+            if suffixes and path.name.casefold().endswith(suffixes)
+        ]
+        source_directories = sorted(
+            set(exact_matches + suffix_matches),
+            key=lambda path: path.name.casefold(),
+        )
 
         if not source_directories:
             return
