@@ -559,6 +559,18 @@ class WatcherDatabase:
                         THEN NULL
                         ELSE progress_upload_state.upload_error
                     END,
+                    upload_attempts = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN 0
+                        ELSE progress_upload_state.upload_attempts
+                    END,
+                    next_upload_attempt = CASE
+                        WHEN progress_upload_state.file_checksum
+                             IS NOT excluded.file_checksum
+                        THEN NULL
+                        ELSE progress_upload_state.next_upload_attempt
+                    END,
                     file_checksum = excluded.file_checksum,
                     updated_at = excluded.updated_at
                 """,
@@ -599,18 +611,42 @@ class WatcherDatabase:
             )
 
     def mark_progress_upload_failed(
-        self, experiment_uuid: str, error_message: str
+        self,
+        experiment_uuid: str,
+        error_message: str,
+        retry_base_seconds: float = 60,
+        retry_max_seconds: float = 3600,
     ) -> None:
+        now_dt = datetime.now(timezone.utc)
         with self.connection() as connection:
+            row = connection.execute(
+                "SELECT upload_attempts FROM progress_upload_state WHERE experiment_uuid = ?",
+                (experiment_uuid,),
+            ).fetchone()
+            if row is None:
+                return
+            attempts = int(row["upload_attempts"] or 0) + 1
+            delay = min(
+                max(1.0, float(retry_base_seconds)) * (2 ** min(attempts - 1, 16)),
+                max(1.0, float(retry_max_seconds)),
+            )
             connection.execute(
                 """
                 UPDATE progress_upload_state
                 SET upload_status = 'FAILED',
                     upload_error = ?,
+                    upload_attempts = ?,
+                    next_upload_attempt = ?,
                     updated_at = ?
                 WHERE experiment_uuid = ?
                 """,
-                (str(error_message)[:4000], utc_now(), experiment_uuid),
+                (
+                    str(error_message)[:4000],
+                    attempts,
+                    (now_dt + timedelta(seconds=delay)).isoformat(),
+                    now_dt.isoformat(),
+                    experiment_uuid,
+                ),
             )
 
     # ------------------------------------------------------------------
