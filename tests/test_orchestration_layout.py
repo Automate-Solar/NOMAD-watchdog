@@ -300,7 +300,7 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
 def test_measurement_folder_matching_follows_orchestration_suffix_convention():
     assert _matches_measurement_folder("CuS_sample_001_rgb", "RGB")
     assert _matches_measurement_folder("Formal Name - RGB", "RGB")
-    assert _matches_measurement_folder("RGB_capture_02", "RGB")
+    assert _matches_measurement_folder("Formal_RGB_02", "RGB")
     assert _matches_measurement_folder(
         "ThorCam_Capture_01_thorcam", "RGB", ("thorcam",)
     )
