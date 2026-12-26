@@ -1091,6 +1091,20 @@ class ArchiveManager:
                 and state.get("uploaded_checksum") == checksum
             ):
                 return
+            if state and state.get("upload_status") == "FAILED":
+                next_attempt = state.get("next_upload_attempt")
+                if next_attempt:
+                    try:
+                        retry_at = datetime.fromisoformat(next_attempt)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=timezone.utc)
+                        if datetime.now(timezone.utc) < retry_at:
+                            return
+                    except ValueError:
+                        logger.warning(
+                            "Invalid progress-file retry timestamp for %s; retrying.",
+                            experiment_uuid,
+                        )
 
             self.ensure_upload_group_access(upload_id)
             self.database.mark_progress_upload_started(experiment_uuid)
@@ -1133,6 +1147,7 @@ class ArchiveManager:
                 self.database.mark_progress_upload_failed(
                     experiment_uuid=experiment_uuid,
                     error_message=str(error),
+                    retry_base_seconds=self.upload_retry_interval_seconds,
                 )
             except Exception:
                 logger.exception(
