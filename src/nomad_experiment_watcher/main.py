@@ -458,9 +458,12 @@ def main():
                 6,
             ),
 
-            # NOMAD uploader handles automatic measurement
-            # archive uploads.
+            # NOMAD uploader handles measurement archives and the raw
+            # orchestration progress YAML file.
             uploader=nomad_uploader,
+            upload_retry_interval_seconds=float(
+                nomad_settings.get("upload_retry_interval_seconds", 300)
+            ),
         )
 
         logger.info(
