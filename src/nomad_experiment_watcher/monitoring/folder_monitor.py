@@ -120,6 +120,10 @@ class FolderMonitor:
                 self.experiment_manager.discover_experiment(experiment_directory)
                 if self.archive_manager:
                     self.archive_manager.scan_experiment(experiment_directory)
+
+                # Archive/progress upload state may have changed during this scan.
+                # Publish the latest state for the orchestration Control Center.
+                self.experiment_manager.synchronize_manifest(experiment_directory)
             except Exception:
                 logger.exception(
                     "Error processing experiment folder: %s",
