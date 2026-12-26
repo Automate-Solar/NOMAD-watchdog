@@ -15,11 +15,11 @@ def test_only_progress_marked_experiment_folders_are_discovered(tmp_path):
     (campaign / "experiment_details.json").write_text("{}", encoding="utf-8")
     (campaign / "experiment_manifest.json").write_text("{}", encoding="utf-8")
     (experiment_a / "experiment_progress.yaml").write_text(
-        "experiment_id: Experiment_001\\nprogress:\\n  started: true\\n",
+        "experiment_id: Experiment_001\nprogress:\n  started: true\n",
         encoding="utf-8",
     )
     (experiment_b / "experiment_progress.yaml").write_text(
-        "experiment_id: Experiment_002\\nprogress:\\n  started: false\\n",
+        "experiment_id: Experiment_002\nprogress:\n  started: false\n",
         encoding="utf-8",
     )
 
@@ -34,10 +34,10 @@ def test_parent_progress_marker_is_ignored_when_nested_experiments_exist(tmp_pat
     experiment.mkdir(parents=True)
 
     (campaign / "experiment_progress.yaml").write_text(
-        "experiment_id: campaign_container\\nprogress: {}\\n", encoding="utf-8"
+        "experiment_id: campaign_container\nprogress: {}\n", encoding="utf-8"
     )
     (experiment / "experiment_progress.yaml").write_text(
-        "experiment_id: Experiment_001\\nprogress: {}\\n", encoding="utf-8"
+        "experiment_id: Experiment_001\nprogress: {}\n", encoding="utf-8"
     )
 
     discovered = discover_experiment_directories(tmp_path)
@@ -60,11 +60,11 @@ def test_filesystem_event_does_not_discover_campaign_container(tmp_path):
     experiment.mkdir(parents=True)
     campaign_progress = campaign / "experiment_progress.yaml"
     campaign_progress.write_text(
-        "experiment_id: campaign_container\\nprogress: {}\\n",
+        "experiment_id: campaign_container\nprogress: {}\n",
         encoding="utf-8",
     )
     (experiment / "experiment_progress.yaml").write_text(
-        "experiment_id: Experiment_001\\nprogress: {}\\n",
+        "experiment_id: Experiment_001\nprogress: {}\n",
         encoding="utf-8",
     )
 
