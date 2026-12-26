@@ -10,7 +10,7 @@ meaningful implementation or testing milestone is completed.
 -   **Purpose:** Monitor experimental data folders, generate measurement
     archives, and incrementally upload experimental data to NOMAD Oasis.
 -   **Development environment:** Windows, Python, PowerShell.
--   **Current phase:** Phase 1 working; Phase 2 not started.
+-   **Current phase:** Phase 1 archive generation working; Phase 2 NOMAD integration implemented and under reliability validation.
 -   **Last recorded milestone:** 13 November 2026 --- automatic local
     archive generation confirmed working after the Windows `fsync()`
     fix.
@@ -477,3 +477,24 @@ the manifest receives an upload ID and that a test archive is uploaded.
   re-uploading the verified archive.
 - Existing records and files in the former project-local `archive_cache/`
   are left untouched; this change does not remove historical files.
+
+
+### 26 December 2026 --- AUTOMATE-SDL progress-file integration and reliability
+
+**Implemented on branch `fix/orchestration-progress-integration`:**
+
+- Experiment discovery follows the orchestrator's `data/<CAMPAIGN>/<EXPERIMENT>/` and `data/standalone/<EXPERIMENT>/` layout. The watcher no longer mistakes campaign directories for experiments.
+- `experiment_progress.yaml` is the authoritative experiment metadata file. It is read-only to this watcher; the watcher no longer creates or updates `experiment_manifest.json` or `experiment_details.json`.
+- Existing legacy JSON metadata is read only for UUID and NOMAD upload-ID migration.
+- The progress YAML is uploaded directly to the root of the experiment's NOMAD upload, with `auto_decompress=False`. It is not wrapped in a ZIP archive.
+- SQLite tracks the progress-file checksum and upload state. Unchanged progress files are not uploaded repeatedly; changed progress files are uploaded again after verification.
+- Added capped exponential retry scheduling for failed measurement archive and progress-file uploads.
+- NOMAD connection health is checked periodically and reconnection is attempted while local monitoring continues.
+- NOMAD timeout, TLS verification, environment-file path, token environment-variable name, and upload retry interval are read from configuration. Startup authentication uses `GET /users/me`.
+- Multiple RGB source folders such as `rgb` and `thorcam` are combined into one RGB archive while retaining their folder names.
+- Added automated tests for campaign/standalone discovery, read-only progress metadata, progress-file upload/checksum behaviour, retry state, and multiple RGB folders.
+- Removed tracked database, runtime PID, archive cache, backup, generated package metadata, sample experiment manifest, and manual scripts that performed live NOMAD requests during pytest collection from the current branch tree. Added ignore rules for these artifacts and sanitized the tracked example configuration.
+
+**Important:** this branch does not rewrite previous Git history. If any secrets or sensitive data were committed in earlier commits, revoke exposed credentials and perform a coordinated history cleanup before treating the public repository history as sanitized.
+
+**Validation status:** source changes and tests have been committed to the feature branch. They have not yet been executed on the user's Windows/NOMAD environment. Run the test suite and perform a controlled test upload before merging.
