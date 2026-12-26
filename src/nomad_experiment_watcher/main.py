@@ -207,14 +207,9 @@ def initialize_nomad(config, logger):
             "NOMAD initialization failed."
         )
 
-        active_nomad_client = (
-            experiment_manager.nomad_client
-            if experiment_manager is not None and experiment_manager.nomad_client is not None
-            else nomad_client
-        )
-        if active_nomad_client is not None:
+        if nomad_client is not None:
             try:
-                active_nomad_client.close()
+                nomad_client.close()
             except Exception:
                 logger.exception(
                     "Could not close NOMAD client."
@@ -579,9 +574,14 @@ def main():
         # 12. Close NOMAD session
         # ------------------------------------------------------
 
-        if nomad_client is not None:
+        active_nomad_client = (
+            experiment_manager.nomad_client
+            if experiment_manager is not None and experiment_manager.nomad_client is not None
+            else nomad_client
+        )
+        if active_nomad_client is not None:
             try:
-                nomad_client.close()
+                active_nomad_client.close()
 
                 logger.info(
                     "NOMAD client connection closed."
