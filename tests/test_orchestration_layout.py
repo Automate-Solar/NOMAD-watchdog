@@ -79,7 +79,7 @@ def test_manifest_status_tracks_progress_flags_on_each_sync(tmp_path):
     metadata = metadata_manager.initialize(experiment_dir)
 
     progress_path.write_text(
-        "experiment_id: Experiment_Active\\nprogress:\\n  started: true\\n  stopped: false\\n  done: false\\n",
+        "experiment_id: Experiment_Active\nprogress:\n  started: true\n  stopped: false\n  done: false\n",
         encoding="utf-8",
     )
     experiment = {
@@ -96,7 +96,7 @@ def test_manifest_status_tracks_progress_flags_on_each_sync(tmp_path):
     assert manifest["experiment_status"] == "RUNNING"
 
     progress_path.write_text(
-        "experiment_id: Experiment_Active\\nprogress:\\n  started: true\\n  stopped: false\\n  done: true\\n",
+        "experiment_id: Experiment_Active\nprogress:\n  started: true\n  stopped: false\n  done: true\n",
         encoding="utf-8",
     )
     manifest = metadata_manager.synchronize_manifest(
