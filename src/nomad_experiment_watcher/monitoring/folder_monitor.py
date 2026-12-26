@@ -35,12 +35,44 @@ def discover_experiment_directories(root_directory: str | Path) -> list[Path]:
     if not root.is_dir():
         return []
 
-    found: set[Path] = set()
-    for marker in (PROGRESS_FILENAME, *LEGACY_MARKERS):
+    # Current orchestration layout: each experiment owns its own progress
+    # file. A campaign directory can also contain a stale manifest from an
+    # older watcher version; that must not make the campaign container look
+    # like an experiment when it contains nested experiment roots.
+    progress_roots = {
+        marker_path.parent.resolve()
+        for marker_path in root.rglob(PROGRESS_FILENAME)
+        if not _is_hidden_path(marker_path.parent.resolve(), root)
+    }
+
+    # A progress marker on a parent directory is a container marker when
+    # there are more specific experiment roots below it. Only keep the
+    # deepest marked directories as experiments.
+    found = {
+        candidate
+        for candidate in progress_roots
+        if not any(
+            candidate in other.parents
+            for other in progress_roots
+            if other != candidate
+        )
+    }
+
+    # Retain migration support for old flat-layout experiments. However,
+    # never classify a legacy marker directory as an experiment if it is a
+    # campaign/container ancestor of a current progress-file experiment.
+    for marker in LEGACY_MARKERS:
         for marker_path in root.rglob(marker):
             experiment_dir = marker_path.parent.resolve()
-            if not _is_hidden_path(experiment_dir, root):
-                found.add(experiment_dir)
+            if _is_hidden_path(experiment_dir, root):
+                continue
+            if any(
+                experiment_dir == progress_root
+                or experiment_dir in progress_root.parents
+                for progress_root in progress_roots
+            ):
+                continue
+            found.add(experiment_dir)
 
     return sorted(found, key=lambda item: str(item).casefold())
 
