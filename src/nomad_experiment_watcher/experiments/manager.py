@@ -157,28 +157,6 @@ class ExperimentManager:
                 experiment_id,
             )
 
-    def synchronize_manifest(self, experiment_directory: str | Path) -> None:
-        """Refresh the local manifest from the current SQLite state."""
-        experiment_directory = Path(experiment_directory).resolve()
-        experiment = self.database.get_experiment_by_path(
-            experiment_directory
-        )
-        if experiment is None:
-            logger.warning(
-                "Cannot synchronize manifest; experiment is not registered: %s",
-                experiment_directory,
-            )
-            return
-
-        archive_states = self.database.get_archive_states(
-            experiment["experiment_uuid"]
-        )
-        self.metadata_manager.synchronize_manifest(
-            experiment_directory=experiment_directory,
-            experiment=experiment,
-            archive_states=archive_states,
-        )
-
     def discover_experiment(self, experiment_directory):
         with self._lock:
             experiment_directory = Path(
@@ -223,12 +201,35 @@ class ExperimentManager:
                     f"could not be retrieved: {experiment_directory}"
                 )
 
-            # NOMAD upload creation happens at discovery, not when the
-            # first measurement archive happens to become ready.
-            self._ensure_nomad_upload(experiment)
+            # Recover a legacy upload ID only after verifying that the
+            # remote upload still exists. New progress files remain owned
+            # exclusively by the orchestrator; this watcher creates no manifest.
+            legacy_upload_id = metadata.get("legacy_nomad_upload_id")
+            if not experiment.get("nomad_upload_id") and legacy_upload_id and self.nomad_uploader:
+                try:
+                    self.nomad_uploader.client.get_upload(legacy_upload_id)
+                    self.database.set_nomad_upload_id(
+                        experiment_uuid=metadata["experiment_uuid"],
+                        upload_id=legacy_upload_id,
+                    )
+                    experiment = self.database.get_experiment_by_path(
+                        experiment_directory
+                    )
+                    logger.info(
+                        "Recovered existing NOMAD upload %s for %s.",
+                        legacy_upload_id,
+                        metadata["experiment_id"],
+                    )
+                except Exception:
+                    logger.warning(
+                        "Could not verify legacy NOMAD upload %s for %s; "
+                        "it will not be adopted.",
+                        legacy_upload_id,
+                        metadata["experiment_id"],
+                        exc_info=True,
+                    )
 
-            # Reflect registration/upload state immediately in the manifest.
-            self.synchronize_manifest(experiment_directory)
+            self._ensure_nomad_upload(experiment)
             return is_new
 
     def get_experiments(self):
