@@ -80,7 +80,7 @@ Edit `config/config.yaml` with the actual shared storage path and NOMAD settings
 
 5. Set the actual shared data path and NOMAD settings in `config/config.yaml`.
 
-## Run
+## Run in the foreground
 
 ```powershell
 python -m nomad_experiment_watcher.main
@@ -90,7 +90,30 @@ The watcher continues local monitoring if NOMAD is unavailable and periodically 
 
 ## Windows background execution
 
-Use Windows Task Scheduler to start the watcher at logon/startup. See [the background execution guide](docs/windows-background-service.md).
+From PowerShell in the repository, start the watcher without keeping a terminal open:
+
+```powershell
+.\scripts\start-watcher.ps1
+```
+
+Stop it gracefully:
+
+```powershell
+.\scripts\stop-watcher.ps1
+```
+
+The launcher prefers the project-local `.venv` and falls back to Python on `PATH`. It prevents duplicate instances and stores the process ID in `run/watcher.pid`. The stop script requests a clean shutdown and waits up to 30 seconds; use `-Force` only if the process is stuck:
+
+```powershell
+.\scripts\stop-watcher.ps1 -TimeoutSeconds 60 -Force
+```
+
+Logs are written under `logs/`:
+- `watcher.log`: application log configured in `config/config.yaml`.
+- `watcher-stdout.log`: redirected standard output.
+- `watcher-stderr.log`: redirected standard error and startup tracebacks.
+
+The stop request is file-based so the application can finish its current scan before shutting down. See [the background execution guide](docs/windows-background-service.md) for details.
 
 ## Tests
 
