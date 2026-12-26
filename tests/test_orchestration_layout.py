@@ -5,7 +5,10 @@ import zipfile
 import yaml
 
 from nomad_experiment_watcher.database import WatcherDatabase
-from nomad_experiment_watcher.experiments.archive_manager import ArchiveManager
+from nomad_experiment_watcher.experiments.archive_manager import (
+    ArchiveManager,
+    _matches_measurement_folder,
+)
 from nomad_experiment_watcher.experiments.metadata import ExperimentMetadataManager
 from nomad_experiment_watcher.monitoring.folder_monitor import (
     discover_experiment_directories,
@@ -198,10 +201,10 @@ def test_multiple_rgb_source_folders_are_archived_together(tmp_path):
     database = WatcherDatabase(tmp_path / "watcher.db")
     experiment_uuid = "9f5e5a9c-7a32-4b6a-a4a0-b9c5c13b0c58"
     experiment_path = tmp_path / "data" / "Campaign" / "Experiment"
-    (experiment_path / "rgb").mkdir(parents=True)
-    (experiment_path / "thorcam").mkdir()
-    (experiment_path / "rgb" / "frame_a.tif").write_bytes(b"rgb-a")
-    (experiment_path / "thorcam" / "frame_b.tif").write_bytes(b"rgb-b")
+    (experiment_path / "CuS_sample_001_rgb").mkdir(parents=True)
+    (experiment_path / "ThorCam_Capture_01_thorcam").mkdir()
+    (experiment_path / "CuS_sample_001_rgb" / "frame_a.tif").write_bytes(b"rgb-a")
+    (experiment_path / "ThorCam_Capture_01_thorcam" / "frame_b.tif").write_bytes(b"rgb-b")
     (experiment_path / "XRD").mkdir()
     (experiment_path / "XRD" / "pattern.xy").write_bytes(b"xrd")
     (experiment_path / "experiment_progress.yaml").write_text(
@@ -239,8 +242,8 @@ progress: {}
     assert archive_path.is_file()
     with zipfile.ZipFile(archive_path) as archive:
         names = set(archive.namelist())
-    assert "rgb/frame_a.tif" in names
-    assert "thorcam/frame_b.tif" in names
+    assert "CuS_sample_001_rgb/frame_a.tif" in names
+    assert "ThorCam_Capture_01_thorcam/frame_b.tif" in names
     assert "experiment_progress.yaml" not in names
     assert "XRD/pattern.xy" not in names
 
@@ -291,3 +294,18 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     assert manifest["measurements"]["XRD"]["upload_status"] == "NOT_DETECTED"
     assert manifest["orchestration"]["progress_file_upload_status"] == "UPLOADED"
     assert manifest["orchestration"]["progress_file_last_uploaded"]
+
+
+
+def test_measurement_folder_matching_follows_orchestration_suffix_convention():
+    assert _matches_measurement_folder("CuS_sample_001_rgb", "RGB")
+    assert _matches_measurement_folder("Formal Name - RGB", "RGB")
+    assert _matches_measurement_folder("RGB_capture_02", "RGB")
+    assert _matches_measurement_folder(
+        "ThorCam_Capture_01_thorcam", "RGB", ("thorcam",)
+    )
+    assert _matches_measurement_folder(
+        "CuS_sample_01_hyperspectral", "Hyperspectral"
+    )
+    assert not _matches_measurement_folder("rgb_calibration_backup", "RGB")
+    assert not _matches_measurement_folder("notrgb", "RGB")
