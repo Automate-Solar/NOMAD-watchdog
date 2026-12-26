@@ -6,7 +6,7 @@ application:
 
 monitoring:
   # Change this to your actual experimental data directory.
-  experimental_data_directory: '\\argos.storage.uu.se\MyGroups$\Bronze\SOL_SDL\Orchestration\data'
+  experimental_data_directory: "data"
 
   # Periodic scan interval in seconds.
   scan_interval_seconds: 60
@@ -85,4 +85,4 @@ nomad:
     enabled: false
 
     # Automated Materials Exploration - Uppsala
-    coauthor_group_id: "XkD92ekBRHyPLX8vD3gPdA"
+    coauthor_group_id: ""

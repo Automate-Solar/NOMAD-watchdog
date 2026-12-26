@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import tempfile
 import time
+from datetime import datetime, timezone
 import zipfile
 
 from pathlib import Path
@@ -19,6 +21,42 @@ TEMPORARY_SUFFIXES = {
     ".partial",
     ".crdownload",
 }
+
+
+def _normalise_folder_name(value: str) -> str:
+    """Normalize descriptive orchestration folder names for suffix matching."""
+    return re.sub(r"[^a-z0-9]+", "_", str(value).casefold()).strip("_")
+
+
+def _matches_measurement_folder(
+    folder_name: str,
+    measurement_type: str,
+    configured_suffixes: tuple[str, ...] = (),
+) -> bool:
+    """Match a technique folder by its trailing type token, not its full name.
+
+    Orchestration permits descriptive experiment_type names and repeated
+    occurrences (for example, 'CuS_sample_01_rgb' or 'RGB_capture_02').
+    The final type token is recognized after underscores, spaces or hyphens.
+    """
+    normalized_name = _normalise_folder_name(folder_name)
+    if not normalized_name:
+        return False
+
+    # Orchestration appends _02, _03, ... for repeated techniques.
+    normalized_name = re.sub(r"_\d{2,}$", "", normalized_name)
+
+    aliases = {measurement_type, *configured_suffixes}
+    for alias in aliases:
+        normalized_alias = _normalise_folder_name(alias)
+        if not normalized_alias:
+            continue
+        if (
+            normalized_name == normalized_alias
+            or normalized_name.endswith(f"_{normalized_alias}")
+        ):
+            return True
+    return False
 
 
 class ArchiveManager:
@@ -54,6 +92,7 @@ class ArchiveManager:
         compression_level: int = 6,
         uploader=None,
         coauthor_group_id: str | None = None,
+        upload_retry_interval_seconds: float = 60,
     ):
         self.database = database
 
@@ -80,6 +119,9 @@ class ArchiveManager:
         self.compression_level = int(compression_level)
 
         self.uploader = uploader
+        self.upload_retry_interval_seconds = max(
+            1.0, float(upload_retry_interval_seconds)
+        )
 
         self.coauthor_group_id = (
             coauthor_group_id.strip()
@@ -320,6 +362,7 @@ class ArchiveManager:
         files: list[Path],
         archive_path: str | Path,
         expected_fingerprint: str,
+        source_directories: list[Path] | None = None,
     ) -> str | None:
         """
         Generate a ZIP archive safely.
@@ -409,9 +452,14 @@ class ArchiveManager:
             # 3. Recheck source fingerprint
             # ------------------------------------------------------
 
-            current_files = self.collect_files(
-                measurement_directory
-            )
+            if source_directories is None:
+                current_files = self.collect_files(measurement_directory)
+            else:
+                current_files = [
+                    source_file
+                    for source_directory in source_directories
+                    for source_file in self.collect_files(source_directory)
+                ]
 
             current_fingerprint = self.calculate_fingerprint(
                 measurement_directory,
@@ -563,6 +611,27 @@ class ArchiveManager:
                 )
                 return
 
+            next_attempt = state.get("next_upload_attempt")
+            if state.get("upload_status") == "FAILED" and next_attempt:
+                try:
+                    retry_at = datetime.fromisoformat(next_attempt)
+                    if retry_at.tzinfo is None:
+                        retry_at = retry_at.replace(tzinfo=timezone.utc)
+                    if datetime.now(timezone.utc) < retry_at:
+                        logger.debug(
+                            "Upload retry is backed off until %s for %s / %s",
+                            retry_at.isoformat(),
+                            experiment_uuid,
+                            measurement_type,
+                        )
+                        return
+                except ValueError:
+                    logger.warning(
+                        "Invalid retry timestamp for %s / %s; retrying.",
+                        experiment_uuid,
+                        measurement_type,
+                    )
+
             # ------------------------------------------------------
             # 3. Confirm local archive matches generated checksum
             # ------------------------------------------------------
@@ -599,6 +668,7 @@ class ArchiveManager:
                     experiment_uuid=experiment_uuid,
                     measurement_type=measurement_type,
                     error_message=error_message,
+                    retry_base_seconds=self.upload_retry_interval_seconds,
                 )
 
                 return
@@ -764,6 +834,7 @@ class ArchiveManager:
                     experiment_uuid=experiment_uuid,
                     measurement_type=measurement_type,
                     error_message=str(error),
+                    retry_base_seconds=self.upload_retry_interval_seconds,
                 )
 
             except Exception:
@@ -800,48 +871,51 @@ class ArchiveManager:
             experiment_directory
         ).resolve()
 
-        measurement_directory = experiment_directory / measurement_type
-
-        if not measurement_directory.is_dir():
-            suffixes = self.measurement_folder_suffixes.get(
-                measurement_type,
-                (),
-            )
-            candidates = sorted(
-                path
-                for path in experiment_directory.iterdir()
-                if path.is_dir()
-                and path.name.casefold().endswith(suffixes)
-            ) if suffixes else []
-
-            if len(candidates) > 1:
-                logger.error(
-                    "Multiple source folders match measurement %s for %s: %s. "
-                    "Configure a single source folder or use an exact %s folder.",
+        suffixes = self.measurement_folder_suffixes.get(
+            measurement_type,
+            (),
+        )
+        child_directories = [
+            path for path in experiment_directory.iterdir()
+            if path.is_dir()
+        ]
+        source_directories = sorted(
+            (
+                path for path in child_directories
+                if _matches_measurement_folder(
+                    path.name,
                     measurement_type,
-                    experiment_directory.name,
-                    ", ".join(path.name for path in candidates),
-                    measurement_type,
+                    suffixes,
                 )
-                return
-
-            if candidates:
-                measurement_directory = candidates[0]
-
-        if not measurement_directory.is_dir():
-            return
-
-        # ----------------------------------------------------------
-        # 1. Collect source files
-        # ----------------------------------------------------------
-
-        files = self.collect_files(
-            measurement_directory
+            ),
+            key=lambda path: path.name.casefold(),
         )
 
+        if not source_directories:
+            return
+
+        # Preserve the established archive layout for a single source.
+        # When several folders map to one measurement (e.g. rgb + thorcam),
+        # include each folder name in the ZIP to avoid filename collisions.
+        if len(source_directories) == 1:
+            measurement_directory = source_directories[0]
+            files = self.collect_files(measurement_directory)
+        else:
+            measurement_directory = experiment_directory
+            files = [
+                path
+                for source_directory in source_directories
+                for path in self.collect_files(source_directory)
+            ]
+            logger.info(
+                "Combining %d source folders for %s in %s: %s",
+                len(source_directories),
+                measurement_type,
+                experiment_directory.name,
+                ", ".join(path.name for path in source_directories),
+            )
+
         if not files:
-            # Do not delete an existing archive merely because a
-            # directory is temporarily empty or unavailable.
             return
 
         # ----------------------------------------------------------
@@ -968,10 +1042,25 @@ class ArchiveManager:
         # 7. Wait until every file is observed stable
         # ----------------------------------------------------------
 
-        if not self.files_are_stable(
-            files,
-            scope_directory=measurement_directory,
-        ):
+        if len(source_directories) == 1:
+            files_stable = self.files_are_stable(
+                files,
+                scope_directory=source_directories[0],
+            )
+        else:
+            # Evaluate every source directory on every scan. Do not use
+            # all(generator), which short-circuits and delays observations
+            # for later folders by one scan each.
+            stability_results = [
+                self.files_are_stable(
+                    self.collect_files(source_directory),
+                    scope_directory=source_directory,
+                )
+                for source_directory in source_directories
+            ]
+            files_stable = all(stability_results)
+
+        if not files_stable:
             return
 
         logger.info(
@@ -989,6 +1078,7 @@ class ArchiveManager:
             files=files,
             archive_path=archive_path,
             expected_fingerprint=fingerprint,
+            source_directories=source_directories,
         )
 
         if checksum is None:
@@ -1021,6 +1111,111 @@ class ArchiveManager:
             measurement_type=measurement_type,
             archive_path=archive_path,
         )
+
+    # ------------------------------------------------------------------
+    # UPLOAD ORCHESTRATION-OWNED PROGRESS FILE (RAW YAML, NOT ARCHIVED)
+    # ------------------------------------------------------------------
+
+    def upload_progress_file_if_needed(
+        self,
+        experiment_uuid: str,
+        experiment_directory: str | Path,
+    ) -> None:
+        """Upload experiment_progress.yaml unchanged when its content changes."""
+        if self.uploader is None:
+            return
+
+        progress_path = Path(experiment_directory) / "experiment_progress.yaml"
+        if not progress_path.is_file():
+            return
+
+        try:
+            experiment = self.database.get_experiment(experiment_uuid)
+            if not experiment:
+                raise ValueError(f"Experiment not found: {experiment_uuid}")
+            upload_id = experiment.get("nomad_upload_id")
+            if not upload_id:
+                logger.info(
+                    "Progress-file upload deferred; NOMAD upload ID is not ready for %s.",
+                    experiment.get("experiment_id", experiment_uuid),
+                )
+                return
+
+            checksum = self.calculate_checksum(progress_path)
+            self.database.prepare_progress_upload(
+                experiment_uuid=experiment_uuid,
+                file_path=progress_path,
+                file_checksum=checksum,
+            )
+            state = self.database.get_progress_upload_state(experiment_uuid)
+            if state and (
+                state.get("upload_status") == "UPLOADED"
+                and state.get("uploaded_checksum") == checksum
+            ):
+                return
+            if state and state.get("upload_status") == "FAILED":
+                next_attempt = state.get("next_upload_attempt")
+                if next_attempt:
+                    try:
+                        retry_at = datetime.fromisoformat(next_attempt)
+                        if retry_at.tzinfo is None:
+                            retry_at = retry_at.replace(tzinfo=timezone.utc)
+                        if datetime.now(timezone.utc) < retry_at:
+                            return
+                    except ValueError:
+                        logger.warning(
+                            "Invalid progress-file retry timestamp for %s; retrying.",
+                            experiment_uuid,
+                        )
+
+            self.ensure_upload_group_access(upload_id)
+            self.database.mark_progress_upload_started(experiment_uuid)
+
+            logger.info(
+                "Uploading orchestration progress YAML without compression: %s",
+                progress_path,
+            )
+            result = self.uploader.upload_file(
+                upload_id=upload_id,
+                local_path=progress_path,
+                remote_directory="",
+                auto_decompress=False,
+            )
+            if not isinstance(result, dict) or result.get("verified") is not True:
+                raise RuntimeError(
+                    "NOMAD accepted the progress-file request, but remote verification failed."
+                )
+
+            if self.calculate_checksum(progress_path) != checksum:
+                raise RuntimeError(
+                    "experiment_progress.yaml changed during NOMAD upload; "
+                    "the latest version will be uploaded on the next scan."
+                )
+
+            self.database.mark_progress_uploaded(
+                experiment_uuid=experiment_uuid,
+                uploaded_checksum=checksum,
+            )
+            logger.info(
+                "Orchestration progress YAML uploaded and verified: %s",
+                progress_path,
+            )
+        except Exception as error:
+            logger.exception(
+                "Could not upload orchestration progress YAML for %s.",
+                experiment_uuid,
+            )
+            try:
+                self.database.mark_progress_upload_failed(
+                    experiment_uuid=experiment_uuid,
+                    error_message=str(error),
+                    retry_base_seconds=self.upload_retry_interval_seconds,
+                )
+            except Exception:
+                logger.exception(
+                    "Could not record progress-file upload failure for %s.",
+                    experiment_uuid,
+                )
 
     # ------------------------------------------------------------------
     # SCAN ALL MEASUREMENT DIRECTORIES FOR ONE EXPERIMENT
@@ -1070,3 +1265,10 @@ class ArchiveManager:
                     experiment_directory.name,
                     measurement_type,
                 )
+
+        # The progress file is owned by the orchestrator and is uploaded
+        # directly as YAML. It is never placed inside a ZIP archive.
+        self.upload_progress_file_if_needed(
+            experiment_uuid=experiment_uuid,
+            experiment_directory=experiment_directory,
+        )
