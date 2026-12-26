@@ -5,6 +5,7 @@ import logging
 import os
 import tempfile
 import time
+from datetime import datetime, timezone
 import zipfile
 
 from pathlib import Path
@@ -54,6 +55,7 @@ class ArchiveManager:
         compression_level: int = 6,
         uploader=None,
         coauthor_group_id: str | None = None,
+        upload_retry_interval_seconds: float = 60,
     ):
         self.database = database
 
@@ -80,6 +82,9 @@ class ArchiveManager:
         self.compression_level = int(compression_level)
 
         self.uploader = uploader
+        self.upload_retry_interval_seconds = max(
+            1.0, float(upload_retry_interval_seconds)
+        )
 
         self.coauthor_group_id = (
             coauthor_group_id.strip()
@@ -563,6 +568,27 @@ class ArchiveManager:
                 )
                 return
 
+            next_attempt = state.get("next_upload_attempt")
+            if state.get("upload_status") == "FAILED" and next_attempt:
+                try:
+                    retry_at = datetime.fromisoformat(next_attempt)
+                    if retry_at.tzinfo is None:
+                        retry_at = retry_at.replace(tzinfo=timezone.utc)
+                    if datetime.now(timezone.utc) < retry_at:
+                        logger.debug(
+                            "Upload retry is backed off until %s for %s / %s",
+                            retry_at.isoformat(),
+                            experiment_uuid,
+                            measurement_type,
+                        )
+                        return
+                except ValueError:
+                    logger.warning(
+                        "Invalid retry timestamp for %s / %s; retrying.",
+                        experiment_uuid,
+                        measurement_type,
+                    )
+
             # ------------------------------------------------------
             # 3. Confirm local archive matches generated checksum
             # ------------------------------------------------------
@@ -599,6 +625,7 @@ class ArchiveManager:
                     experiment_uuid=experiment_uuid,
                     measurement_type=measurement_type,
                     error_message=error_message,
+                    retry_base_seconds=self.upload_retry_interval_seconds,
                 )
 
                 return
@@ -764,6 +791,7 @@ class ArchiveManager:
                     experiment_uuid=experiment_uuid,
                     measurement_type=measurement_type,
                     error_message=str(error),
+                    retry_base_seconds=self.upload_retry_interval_seconds,
                 )
 
             except Exception:
