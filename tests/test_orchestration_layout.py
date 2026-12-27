@@ -370,7 +370,7 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     assert manifest["nomad"]["upload_status"] == "PARTIALLY_UPLOADED"
     assert manifest["nomad"]["processing_status"] == "PROCESSING"
     assert manifest["measurements"]["RGB"]["uploaded"] is True
-    assert manifest["expected_measurements"] == ["RGB"]
+    assert manifest["expected_measurements"] == ["Deposition", "RGB"]
     assert manifest["orchestration"]["steps"] == progress["progress"]["steps"]
     assert "XRD" not in manifest["measurements"]
     assert manifest["orchestration"]["progress_file_upload_status"] == "UPLOADED"
