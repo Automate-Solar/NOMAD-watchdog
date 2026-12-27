@@ -11,6 +11,10 @@ import zipfile
 
 from pathlib import Path
 
+import yaml
+
+from nomad_experiment_watcher.experiments.metadata import upload_eligibility
+
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +25,20 @@ TEMPORARY_SUFFIXES = {
     ".partial",
     ".crdownload",
 }
+
+
+def _nomad_upload_allowed(experiment_directory: Path, experiment_id: str | None = None) -> tuple[bool, str]:
+    progress_path = Path(experiment_directory) / "experiment_progress.yaml"
+    if not progress_path.is_file():
+        return False, "experiment_progress.yaml is missing."
+    try:
+        with progress_path.open("r", encoding="utf-8") as stream:
+            document = yaml.safe_load(stream) or {}
+    except (OSError, yaml.YAMLError) as error:
+        return False, f"Could not read experiment progress: {error}"
+    if not isinstance(document, dict):
+        return False, "experiment_progress.yaml must contain a YAML mapping."
+    return upload_eligibility(document, experiment_id)
 
 
 def _normalise_folder_name(value: str) -> str:
@@ -687,14 +705,15 @@ class ArchiveManager:
                     f"{experiment_uuid}"
                 )
 
-            experiment_id = experiment.get(
-                "experiment_id",
-                experiment_uuid,
+            experiment_id = experiment.get("experiment_id", experiment_uuid)
+            allowed, reason = _nomad_upload_allowed(
+                archive_path.parent.parent, experiment_id
             )
+            if not allowed:
+                logger.info("NOMAD archive upload deferred for %s: %s", experiment_id, reason)
+                return
 
-            upload_id = experiment.get(
-                "nomad_upload_id"
-            )
+            upload_id = experiment.get("nomad_upload_id")
 
             # ------------------------------------------------------
             # 6. Require the upload created during experiment discovery
@@ -1133,6 +1152,12 @@ class ArchiveManager:
             experiment = self.database.get_experiment(experiment_uuid)
             if not experiment:
                 raise ValueError(f"Experiment not found: {experiment_uuid}")
+            allowed, reason = _nomad_upload_allowed(
+                experiment_directory, experiment.get("experiment_id")
+            )
+            if not allowed:
+                logger.info("NOMAD progress upload deferred for %s: %s", experiment.get("experiment_id"), reason)
+                return
             upload_id = experiment.get("nomad_upload_id")
             if not upload_id:
                 logger.info(
