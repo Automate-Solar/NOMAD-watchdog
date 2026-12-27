@@ -48,6 +48,7 @@ archive:
 
   # Measurement folder names and archive extensions.
   measurement_types:
+    Deposition: ".depositionzip"
     RGB: ".rgbzip"
     RTP: ".rtpzip"
     XRD: ".xrdzip"
@@ -57,6 +58,7 @@ archive:
   # Folder names ending in these values are also recognized for the
   # corresponding measurement type when no exact type-named folder exists.
   measurement_folder_suffixes:
+    Deposition: ["deposition", "sputtering"]
     RGB: ["rgb", "thorcam"]
 
 
