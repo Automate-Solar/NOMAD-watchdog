@@ -367,10 +367,10 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     )
 
     assert manifest["nomad"]["upload_id"] == "nomad-upload-123"
-    assert manifest["nomad"]["upload_status"] == "UPLOADED"
+    assert manifest["nomad"]["upload_status"] == "PARTIALLY_UPLOADED"
     assert manifest["nomad"]["processing_status"] == "PROCESSING"
     assert manifest["measurements"]["RGB"]["uploaded"] is True
-    assert manifest["expected_measurements"] == ["RGB"]
+    assert manifest["expected_measurements"] == ["Deposition", "RGB"]
     assert manifest["orchestration"]["steps"] == progress["progress"]["steps"]
     assert "XRD" not in manifest["measurements"]
     assert manifest["orchestration"]["progress_file_upload_status"] == "UPLOADED"
@@ -392,18 +392,53 @@ def test_measurement_folder_matching_follows_orchestration_suffix_convention():
     assert not _matches_measurement_folder("notrgb", "RGB")
 
 
-def test_upload_eligibility_requires_three_workflow_completions():
+def test_upload_eligibility_starts_when_deposition_is_complete():
     from nomad_experiment_watcher.experiments.metadata import upload_eligibility
+
     document = {"experiment_id": "EXP_001", "progress": {"steps": [
-        {"step_id": "DEPOSITION", "done": True},
-        {"step_id": "POST_PROCESSING", "done": True},
+        {"step_id": "DEPOSITION", "done": False},
+        {"step_id": "POST_PROCESSING", "done": False},
         {"step_id": "HYPERSPECTRAL", "done": False},
     ]}}
-    eligible, reason = upload_eligibility(document)
-    assert eligible is False
-    assert "characterization" in reason.lower()
-    document["progress"]["steps"][2]["done"] = True
+    assert upload_eligibility(document)[0] is False
+    document["progress"]["steps"][0]["done"] = True
     assert upload_eligibility(document)[0] is True
+
+
+def test_measurement_uploads_are_gated_by_their_own_workflow_steps():
+    from nomad_experiment_watcher.experiments.metadata import (
+        measurement_upload_eligibility,
+    )
+
+    document = {"experiment_id": "EXP_001", "progress": {"steps": [
+        {"step_id": "DEPOSITION", "done": True},
+        {"step_id": "POST_PROCESSING", "done": False},
+        {"step_id": "HYPERSPECTRAL", "done": False},
+    ]}}
+    assert measurement_upload_eligibility(document, "Deposition")[0] is True
+    assert measurement_upload_eligibility(document, "Sulfurization")[0] is False
+    assert measurement_upload_eligibility(document, "Hyperspectral")[0] is False
+
+    document["progress"]["steps"][1]["done"] = True
+    assert measurement_upload_eligibility(document, "Sulfurization")[0] is True
+    assert measurement_upload_eligibility(document, "Hyperspectral")[0] is False
+
+
+def test_expected_measurements_include_deposition_workflow_step():
+    from nomad_experiment_watcher.experiments.metadata import (
+        expected_measurements_from_progress,
+    )
+
+    document = {
+        "progress": {"steps": [
+            {"step_id": "DEPOSITION", "done": False},
+            {"step_id": "POST_PROCESSING", "done": False},
+        ]},
+        "characterization": [{"technique": "Hyperspectral", "enabled": True}],
+    }
+    assert expected_measurements_from_progress(document) == [
+        "Deposition", "Hyperspectral"
+    ]
 
 
 def test_demo_ids_are_never_nomad_eligible():

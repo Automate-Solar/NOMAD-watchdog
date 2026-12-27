@@ -39,7 +39,7 @@ data/
 
 Campaign folders are containers, not experiments. The watcher discovers an experiment by finding its root-level `experiment_progress.yaml` (or a legacy metadata marker during migration).
 
-Each experiment gets one NOMAD upload. Measurement archives are placed in technique-named remote directories. The uncompressed `experiment_progress.yaml` is uploaded at the root of that same NOMAD upload. The watcher checks the file checksum and uploads a new version only when the orchestrator changes the YAML. Separately, `experiment_manifest.json` stays in the local experiment root for the Control Center to read; it is not packaged into the measurement archives or uploaded as experimental data.
+Each experiment gets one NOMAD upload, created as soon as deposition is complete. Deposition, post-processing and characterization archives are then uploaded independently as their corresponding workflow steps finish; the aggregate upload status remains partial until all expected outputs are uploaded. Measurement archives are placed in technique-named remote directories. The uncompressed `experiment_progress.yaml` is uploaded at the root of that same NOMAD upload. The watcher checks the file checksum and uploads a new version only when the orchestrator changes the YAML. Separately, `experiment_manifest.json` stays in the local experiment root for the Control Center to read; it is not packaged into the measurement archives or uploaded as experimental data.
 
 ## Configuration
 

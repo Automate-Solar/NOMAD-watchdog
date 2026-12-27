@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from nomad_experiment_watcher.experiments.metadata import upload_eligibility
+from nomad_experiment_watcher.experiments.metadata import measurement_upload_eligibility, upload_eligibility
 
 
 logger = logging.getLogger(__name__)
@@ -27,7 +27,11 @@ TEMPORARY_SUFFIXES = {
 }
 
 
-def _nomad_upload_allowed(experiment_directory: Path, experiment_id: str | None = None) -> tuple[bool, str]:
+def _nomad_upload_allowed(
+    experiment_directory: Path,
+    measurement_type: str,
+    experiment_id: str | None = None,
+) -> tuple[bool, str]:
     progress_path = Path(experiment_directory) / "experiment_progress.yaml"
     if not progress_path.is_file():
         return False, "experiment_progress.yaml is missing."
@@ -38,7 +42,7 @@ def _nomad_upload_allowed(experiment_directory: Path, experiment_id: str | None 
         return False, f"Could not read experiment progress: {error}"
     if not isinstance(document, dict):
         return False, "experiment_progress.yaml must contain a YAML mapping."
-    return upload_eligibility(document, experiment_id)
+    return measurement_upload_eligibility(document, measurement_type, experiment_id)
 
 
 def _normalise_folder_name(value: str) -> str:
@@ -707,7 +711,7 @@ class ArchiveManager:
 
             experiment_id = experiment.get("experiment_id", experiment_uuid)
             allowed, reason = _nomad_upload_allowed(
-                archive_path.parent.parent, experiment_id
+                archive_path.parent.parent, measurement_type, experiment_id
             )
             if not allowed:
                 logger.info("NOMAD archive upload deferred for %s: %s", experiment_id, reason)
