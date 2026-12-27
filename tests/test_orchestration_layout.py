@@ -72,6 +72,26 @@ def test_metadata_manager_creates_manifest_inside_experiment_folder(tmp_path):
     assert not (experiment_dir.parent / "experiment_manifest.json").exists()
 
 
+def test_manifest_creation_copies_all_progress_steps(tmp_path):
+    experiment_dir = tmp_path / "Campaign_A" / "Experiment_With_Steps"
+    _write_progress(experiment_dir, "Experiment_With_Steps")
+    progress_path = experiment_dir / "experiment_progress.yaml"
+    progress = yaml.safe_load(progress_path.read_text(encoding="utf-8"))
+    progress["progress"]["steps"] = [
+        {"step_id": "DEPOSITION", "name": "Deposition", "started": False, "stopped": False, "done": False},
+        {"step_id": "POST_PROCESSING", "name": "Sulfurization", "started": False, "stopped": False, "done": False},
+        {"step_id": "THORLABS_CAMERA", "name": "Thorlabs Camera characterization", "started": False, "stopped": False, "done": False},
+    ]
+    progress_path.write_text(yaml.safe_dump(progress, sort_keys=False), encoding="utf-8")
+
+    ExperimentMetadataManager({}).initialize(experiment_dir)
+
+    manifest = json.loads(
+        (experiment_dir / "experiment_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["orchestration"]["steps"] == progress["progress"]["steps"]
+
+
 def test_manifest_status_tracks_progress_flags_on_each_sync(tmp_path):
     experiment_dir = tmp_path / "Campaign_A" / "Experiment_Active"
     _write_progress(experiment_dir, "Experiment_Active")
