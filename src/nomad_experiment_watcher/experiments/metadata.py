@@ -230,6 +230,7 @@ class ExperimentMetadataManager:
             manifest["orchestration"] = orchestration
         orchestration["progress_file"] = _PROGRESS_FILENAME
         orchestration["progress_file_exists"] = progress_path.is_file()
+        orchestration["steps"] = progress.get("steps", [])
 
         manifest.setdefault("updated_at", utc_now())
         atomic_write_json(manifest_path, manifest)
@@ -384,6 +385,7 @@ class ExperimentMetadataManager:
         orchestration["progress_file_exists"] = (
             experiment_directory / _PROGRESS_FILENAME
         ).is_file()
+        orchestration["steps"] = progress.get("steps", [])
         if progress_upload_state:
             orchestration["progress_file_upload_status"] = progress_upload_state.get(
                 "upload_status", "NOT_UPLOADED"

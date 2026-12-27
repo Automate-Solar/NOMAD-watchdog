@@ -301,6 +301,11 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     _write_progress(experiment_dir, "Experiment_003")
     progress = yaml.safe_load((experiment_dir / "experiment_progress.yaml").read_text(encoding="utf-8"))
     progress["characterization"] = [{"technique": "RGB", "enabled": True}]
+    progress["progress"]["steps"] = [
+        {"step_id": "DEPOSITION", "done": True},
+        {"step_id": "POST_PROCESSING", "done": True},
+        {"step_id": "RGB", "done": False},
+    ]
     (experiment_dir / "experiment_progress.yaml").write_text(yaml.safe_dump(progress), encoding="utf-8")
     manager = ExperimentMetadataManager({"expected_measurements": ["RGB", "XRD"]})
     (experiment_dir / "experiment_manifest.json").write_text(
@@ -345,6 +350,7 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     assert manifest["nomad"]["processing_status"] == "PROCESSING"
     assert manifest["measurements"]["RGB"]["uploaded"] is True
     assert manifest["expected_measurements"] == ["RGB"]
+    assert manifest["orchestration"]["steps"] == progress["progress"]["steps"]
     assert "XRD" not in manifest["measurements"]
     assert manifest["orchestration"]["progress_file_upload_status"] == "UPLOADED"
     assert manifest["orchestration"]["progress_file_last_uploaded"]
