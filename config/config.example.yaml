@@ -29,6 +29,7 @@ experiment:
   default_deposition_method: "Sputtering"
 
   expected_measurements:
+    - "Deposition"
     - "RGB"
     - "RTP"
     - "XRD"
