@@ -385,20 +385,20 @@ class ExperimentMetadataManager:
         nomad["upload_eligibility_reason"] = eligibility_reason
         upload_id = experiment.get("nomad_upload_id")
         db_upload_status = experiment.get("nomad_upload_status", "NOT_CREATED")
-        detected_states = [
+        measurement_states = [
             measurement_manifest[str(name)]
             for name in expected_measurements
-            if measurement_manifest.get(str(name), {}).get("detected")
+            if str(name) in measurement_manifest
         ]
 
         if upload_id:
-            if detected_states and all(item.get("uploaded") for item in detected_states):
+            if measurement_states and all(item.get("uploaded") for item in measurement_states):
                 aggregate_upload_status = "UPLOADED"
-            elif any(item.get("uploaded") for item in detected_states):
+            elif any(item.get("uploaded") for item in measurement_states):
                 aggregate_upload_status = "PARTIALLY_UPLOADED"
-            elif any(item.get("upload_status") == "FAILED" for item in detected_states):
+            elif any(item.get("upload_status") == "FAILED" for item in measurement_states):
                 aggregate_upload_status = "FAILED"
-            elif any(item.get("upload_status") == "UPLOADING" for item in detected_states):
+            elif any(item.get("upload_status") == "UPLOADING" for item in measurement_states):
                 aggregate_upload_status = "UPLOADING"
             else:
                 aggregate_upload_status = "CREATED"
