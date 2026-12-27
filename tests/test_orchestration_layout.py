@@ -67,6 +67,7 @@ def test_metadata_manager_creates_manifest_inside_experiment_folder(tmp_path):
     assert manifest["experiment_status"] == "NOT_STARTED"
     assert manifest["nomad"]["upload_status"] == "NOT_CREATED"
     assert manifest["orchestration"]["progress_file"] == "experiment_progress.yaml"
+    assert manifest["orchestration"]["steps"] == []
     assert not (experiment_dir / "experiment_details.json").exists()
     assert not (experiment_dir.parent / "experiment_manifest.json").exists()
 
