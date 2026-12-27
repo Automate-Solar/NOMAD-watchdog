@@ -229,8 +229,13 @@ progress:
 
     progress_path.write_text(
         """schema_version: '2.0'
+experiment_id: Experiment
 progress:
   started: true
+  steps:
+    - {step_id: DEPOSITION, done: true}
+    - {step_id: POST_PROCESSING, done: true}
+    - {step_id: HYPERSPECTRAL, done: true}
 """,
         encoding="utf-8",
     )
