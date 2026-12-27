@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import uuid
 from datetime import datetime, timezone
@@ -55,6 +56,58 @@ def _read_json(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"Expected a JSON object in {path}")
     return value
+
+
+def is_demo_experiment(*identifiers: str | None) -> bool:
+    """Return True when an experiment or campaign identifier is a demo ID."""
+    return any(re.search(r"(^|[-_])DEMO([-_]|$)", str(value), re.IGNORECASE)
+               for value in identifiers if value)
+
+
+def upload_eligibility(progress_document: dict, experiment_id: str | None = None) -> tuple[bool, str]:
+    """Require deposition, post-processing and one characterization step."""
+    campaign_id = progress_document.get("campaign_id")
+    resolved_id = experiment_id or progress_document.get("experiment_id")
+    if is_demo_experiment(resolved_id, campaign_id):
+        return False, "Demo experiment or campaign IDs are excluded from NOMAD uploads."
+    progress = progress_document.get("progress", {})
+    steps = progress.get("steps", []) if isinstance(progress, dict) else []
+    if not isinstance(steps, list):
+        return False, "Workflow progress steps are missing or invalid."
+    completed = {str(step.get("step_id", "")).strip().upper()
+                 for step in steps if isinstance(step, dict) and step.get("done") is True}
+    if "DEPOSITION" not in completed:
+        return False, "Deposition is not completed."
+    if "POST_PROCESSING" not in completed:
+        return False, "Post-processing is not completed."
+    if not (completed - {"DEPOSITION", "POST_PROCESSING"}):
+        return False, "No characterization experiment has been completed."
+    return True, "Deposition, post-processing and characterization are completed."
+
+
+def expected_measurements_from_progress(progress_document: dict, configured: list | None = None) -> list[str]:
+    """Derive measurement types from enabled characterization and post-processing."""
+    configured_names = [str(value) for value in (configured or [])]
+    lookup = {value.casefold(): value for value in configured_names}
+    aliases = {"thorcam": "RGB", "thorlabs_camera": "RGB", "rgb": "RGB",
+               "hyperspectral": "Hyperspectral", "xrd": "XRD", "rtp": "RTP",
+               "sulfurization": "Sulfurization"}
+    requested = []
+    for item in progress_document.get("characterization", []) or []:
+        if not isinstance(item, dict) or item.get("enabled", True) is False:
+            continue
+        raw = str(item.get("experiment_type") or item.get("technique") or "").strip()
+        if raw:
+            canonical = aliases.get(raw.casefold(), raw)
+            requested.append(lookup.get(canonical.casefold(), canonical))
+    synthesis = progress_document.get("synthesis") or {}
+    post = (synthesis.get("post_processing") or {}) if isinstance(synthesis, dict) else {}
+    if isinstance(post, dict) and post.get("enabled"):
+        raw = str(post.get("method") or "").strip()
+        if raw:
+            canonical = aliases.get(raw.casefold(), raw)
+            requested.append(lookup.get(canonical.casefold(), canonical))
+    return list(dict.fromkeys(requested))
 
 
 class ExperimentMetadataManager:
@@ -117,12 +170,9 @@ class ExperimentMetadataManager:
             else str(uuid.uuid5(_NAMESPACE, str(experiment_directory).casefold()))
         )
 
-        expected_measurements = (
-            manifest.get("expected_measurements")
-            or self.settings.get("expected_measurements", [])
+        expected_measurements = expected_measurements_from_progress(
+            progress_document, self.settings.get("expected_measurements", [])
         )
-        if not isinstance(expected_measurements, list):
-            raise ValueError("expected_measurements must be a list")
 
         manifest.setdefault("schema_version", "1.0")
         manifest.setdefault("created_at", utc_now())
@@ -151,11 +201,17 @@ class ExperimentMetadataManager:
         nomad.setdefault("processing_status", "NOT_STARTED")
         nomad.setdefault("upload_error", None)
         nomad.setdefault("last_upload_attempt", None)
+        eligible, eligibility_reason = upload_eligibility(progress_document, experiment_id)
+        nomad["upload_eligible"] = eligible
+        nomad["upload_eligibility_reason"] = eligibility_reason
 
         measurements = manifest.setdefault("measurements", {})
         if not isinstance(measurements, dict):
             measurements = {}
             manifest["measurements"] = measurements
+        measurements = {str(name): item for name, item in measurements.items()
+                        if str(name) in {str(value) for value in expected_measurements}}
+        manifest["measurements"] = measurements
         for measurement in expected_measurements:
             item = measurements.setdefault(str(measurement), {})
             if not isinstance(item, dict):
@@ -186,6 +242,8 @@ class ExperimentMetadataManager:
             "campaign_id": progress_document.get("campaign_id"),
             "manifest_path": manifest_path,
             "legacy_nomad_upload_id": nomad.get("upload_id"),
+            "upload_eligible": eligible,
+            "upload_eligibility_reason": eligibility_reason,
         }
 
     def synchronize_manifest(
@@ -200,10 +258,6 @@ class ExperimentMetadataManager:
         manifest_path = experiment_directory / _MANIFEST_FILENAME
         manifest = _read_json(manifest_path)
 
-        expected_measurements = (
-            manifest.get("expected_measurements")
-            or self.settings.get("expected_measurements", [])
-        )
         manifest["schema_version"] = manifest.get("schema_version", "1.0")
         manifest["experiment_id"] = experiment.get(
             "experiment_id", experiment_directory.name
@@ -211,7 +265,6 @@ class ExperimentMetadataManager:
         manifest["experiment_uuid"] = experiment["experiment_uuid"]
         manifest["local_path"] = str(experiment_directory)
         manifest.setdefault("created_at", utc_now())
-        manifest["expected_measurements"] = list(expected_measurements)
         # The orchestration progress YAML is authoritative for lifecycle state.
         progress_path = experiment_directory / _PROGRESS_FILENAME
         if not progress_path.is_file():
@@ -220,6 +273,10 @@ class ExperimentMetadataManager:
             )
         with progress_path.open("r", encoding="utf-8") as stream:
             progress_document = yaml.safe_load(stream) or {}
+        expected_measurements = expected_measurements_from_progress(
+            progress_document, self.settings.get("expected_measurements", [])
+        )
+        manifest["expected_measurements"] = list(expected_measurements)
         progress = progress_document.get("progress", {})
         if not isinstance(progress, dict):
             raise ValueError(f"Expected a progress mapping in {progress_path}")
@@ -238,7 +295,9 @@ class ExperimentMetadataManager:
         measurement_manifest = manifest.setdefault("measurements", {})
         if not isinstance(measurement_manifest, dict):
             measurement_manifest = {}
-            manifest["measurements"] = measurement_manifest
+        measurement_manifest = {str(name): item for name, item in measurement_manifest.items()
+                                if str(name) in {str(value) for value in expected_measurements}}
+        manifest["measurements"] = measurement_manifest
 
         for measurement_type in expected_measurements:
             name = str(measurement_type)
@@ -281,6 +340,11 @@ class ExperimentMetadataManager:
             nomad = {}
             manifest["nomad"] = nomad
 
+        eligible, eligibility_reason = upload_eligibility(
+            progress_document, experiment.get("experiment_id")
+        )
+        nomad["upload_eligible"] = eligible
+        nomad["upload_eligibility_reason"] = eligibility_reason
         upload_id = experiment.get("nomad_upload_id")
         db_upload_status = experiment.get("nomad_upload_status", "NOT_CREATED")
         detected_states = [
