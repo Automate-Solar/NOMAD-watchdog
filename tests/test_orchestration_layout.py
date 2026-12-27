@@ -189,7 +189,12 @@ def test_progress_yaml_is_uploaded_raw_and_only_when_changed(tmp_path):
     progress_path = experiment_path / "experiment_progress.yaml"
     progress_path.write_text(
         """schema_version: '2.0'
-progress: {}
+experiment_id: Experiment
+progress:
+  steps:
+    - {step_id: DEPOSITION, done: true}
+    - {step_id: POST_PROCESSING, done: true}
+    - {step_id: HYPERSPECTRAL, done: true}
 """,
         encoding="utf-8",
     )
@@ -224,8 +229,13 @@ progress: {}
 
     progress_path.write_text(
         """schema_version: '2.0'
+experiment_id: Experiment
 progress:
   started: true
+  steps:
+    - {step_id: DEPOSITION, done: true}
+    - {step_id: POST_PROCESSING, done: true}
+    - {step_id: HYPERSPECTRAL, done: true}
 """,
         encoding="utf-8",
     )
@@ -289,8 +299,13 @@ progress: {}
 def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     experiment_dir = tmp_path / "Campaign_A" / "Experiment_003"
     _write_progress(experiment_dir, "Experiment_003")
-    manager = ExperimentMetadataManager(
-        {"expected_measurements": ["RGB", "XRD"]}
+    progress = yaml.safe_load((experiment_dir / "experiment_progress.yaml").read_text(encoding="utf-8"))
+    progress["characterization"] = [{"technique": "RGB", "enabled": True}]
+    (experiment_dir / "experiment_progress.yaml").write_text(yaml.safe_dump(progress), encoding="utf-8")
+    manager = ExperimentMetadataManager({"expected_measurements": ["RGB", "XRD"]})
+    (experiment_dir / "experiment_manifest.json").write_text(
+        json.dumps({"expected_measurements": ["RGB", "XRD"], "measurements": {"XRD": {"detected": True}}}),
+        encoding="utf-8",
     )
     metadata = manager.initialize(experiment_dir)
 
@@ -329,7 +344,8 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     assert manifest["nomad"]["upload_status"] == "UPLOADED"
     assert manifest["nomad"]["processing_status"] == "PROCESSING"
     assert manifest["measurements"]["RGB"]["uploaded"] is True
-    assert manifest["measurements"]["XRD"]["upload_status"] == "NOT_DETECTED"
+    assert manifest["expected_measurements"] == ["RGB"]
+    assert "XRD" not in manifest["measurements"]
     assert manifest["orchestration"]["progress_file_upload_status"] == "UPLOADED"
     assert manifest["orchestration"]["progress_file_last_uploaded"]
 
@@ -347,3 +363,33 @@ def test_measurement_folder_matching_follows_orchestration_suffix_convention():
     )
     assert not _matches_measurement_folder("rgb_calibration_backup", "RGB")
     assert not _matches_measurement_folder("notrgb", "RGB")
+
+
+def test_upload_eligibility_requires_three_workflow_completions():
+    from nomad_experiment_watcher.experiments.metadata import upload_eligibility
+    document = {"experiment_id": "EXP_001", "progress": {"steps": [
+        {"step_id": "DEPOSITION", "done": True},
+        {"step_id": "POST_PROCESSING", "done": True},
+        {"step_id": "HYPERSPECTRAL", "done": False},
+    ]}}
+    eligible, reason = upload_eligibility(document)
+    assert eligible is False
+    assert "characterization" in reason.lower()
+    document["progress"]["steps"][2]["done"] = True
+    assert upload_eligibility(document)[0] is True
+
+
+def test_demo_ids_are_never_nomad_eligible():
+    from nomad_experiment_watcher.experiments.metadata import upload_eligibility
+    document = {"experiment_id": "DEMO-ORCH-001", "campaign_id": "CMP_REAL",
+        "progress": {"steps": [
+            {"step_id": "DEPOSITION", "done": True},
+            {"step_id": "POST_PROCESSING", "done": True},
+            {"step_id": "HYPERSPECTRAL", "done": True},
+        ]}}
+    eligible, reason = upload_eligibility(document)
+    assert eligible is False
+    assert "demo" in reason.lower()
+    document["experiment_id"] = "EXP_001"
+    document["campaign_id"] = "DEMO-PARALLEL-001"
+    assert upload_eligibility(document)[0] is False
