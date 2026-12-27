@@ -47,7 +47,7 @@ archive:
   # ZIP compression.
   compression_level: 6
 
-  # Measurement folder names and archive extensions.
+  # Each entry is a separate NOMAD measurement.
   measurement_types:
     Deposition: ".depositionzip"
     RGB: ".rgbzip"
@@ -56,11 +56,11 @@ archive:
     Sulfurization: ".sulfurzip"
     Hyperspectral: ".hyperzip"
 
-  # Folder names ending in these values are also recognized for the
-  # corresponding measurement type when no exact type-named folder exists.
+  # Folder-name aliases for each NOMAD measurement.
   measurement_folder_suffixes:
     Deposition: ["deposition", "sputtering"]
     RGB: ["rgb", "thorcam"]
+    Sulfurization: ["sulfurization", "post-processing"]
 
 
 nomad:
