@@ -367,7 +367,7 @@ def test_manifest_synchronization_exposes_nomad_upload_state(tmp_path):
     )
 
     assert manifest["nomad"]["upload_id"] == "nomad-upload-123"
-    assert manifest["nomad"]["upload_status"] == "UPLOADED"
+    assert manifest["nomad"]["upload_status"] == "PARTIALLY_UPLOADED"
     assert manifest["nomad"]["processing_status"] == "PROCESSING"
     assert manifest["measurements"]["RGB"]["uploaded"] is True
     assert manifest["expected_measurements"] == ["RGB"]
