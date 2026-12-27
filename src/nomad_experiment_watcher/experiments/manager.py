@@ -280,7 +280,7 @@ class ExperimentManager:
             # remote upload still exists. New progress files remain owned
             # exclusively by the orchestrator; this watcher creates no manifest.
             legacy_upload_id = metadata.get("legacy_nomad_upload_id")
-            if not experiment.get("nomad_upload_id") and legacy_upload_id and self.nomad_uploader:
+            if (metadata.get("upload_eligible") and not experiment.get("nomad_upload_id") and legacy_upload_id and self.nomad_uploader):
                 try:
                     self.nomad_uploader.client.get_upload(legacy_upload_id)
                     self.database.set_nomad_upload_id(
@@ -304,7 +304,10 @@ class ExperimentManager:
                         exc_info=True,
                     )
 
-            self._ensure_nomad_upload(experiment)
+            if metadata.get("upload_eligible"):
+                self._ensure_nomad_upload(experiment)
+            else:
+                logger.info("NOMAD upload deferred for %s: %s", metadata["experiment_id"], metadata.get("upload_eligibility_reason"))
 
             # The Control Center reads this manifest to display NOMAD state.
             self.synchronize_manifest(experiment_directory)
