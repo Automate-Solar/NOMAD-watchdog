@@ -64,35 +64,72 @@ def is_demo_experiment(*identifiers: str | None) -> bool:
                for value in identifiers if value)
 
 
+def _completed_workflow_steps(progress_document: dict) -> set[str]:
+    progress = progress_document.get("progress", {})
+    steps = progress.get("steps", []) if isinstance(progress, dict) else []
+    if not isinstance(steps, list):
+        return set()
+    return {
+        str(step.get("step_id", "")).strip().upper()
+        for step in steps
+        if isinstance(step, dict) and step.get("done") is True
+    }
+
+
 def upload_eligibility(progress_document: dict, experiment_id: str | None = None) -> tuple[bool, str]:
-    """Require deposition, post-processing and one characterization step."""
+    """Allow the experiment upload to be created once deposition is complete."""
     campaign_id = progress_document.get("campaign_id")
     resolved_id = experiment_id or progress_document.get("experiment_id")
     if is_demo_experiment(resolved_id, campaign_id):
         return False, "Demo experiment or campaign IDs are excluded from NOMAD uploads."
     progress = progress_document.get("progress", {})
-    steps = progress.get("steps", []) if isinstance(progress, dict) else []
-    if not isinstance(steps, list):
+    if not isinstance(progress, dict) or not isinstance(progress.get("steps", []), list):
         return False, "Workflow progress steps are missing or invalid."
-    completed = {str(step.get("step_id", "")).strip().upper()
-                 for step in steps if isinstance(step, dict) and step.get("done") is True}
-    if "DEPOSITION" not in completed:
+    if "DEPOSITION" not in _completed_workflow_steps(progress_document):
         return False, "Deposition is not completed."
-    if "POST_PROCESSING" not in completed:
-        return False, "Post-processing is not completed."
-    if not (completed - {"DEPOSITION", "POST_PROCESSING"}):
-        return False, "No characterization experiment has been completed."
-    return True, "Deposition, post-processing and characterization are completed."
+    return True, "Deposition is completed; eligible technique outputs can be uploaded independently."
+
+
+def measurement_upload_eligibility(
+    progress_document: dict,
+    measurement_type: str,
+    experiment_id: str | None = None,
+) -> tuple[bool, str]:
+    """Check the workflow completion flag for one technique output."""
+    allowed, reason = upload_eligibility(progress_document, experiment_id)
+    if not allowed:
+        return allowed, reason
+
+    aliases = {
+        "deposition": {"DEPOSITION"},
+        "sulfurization": {"POST_PROCESSING"},
+        "rgb": {"RGB", "THORCAM", "THORLABS_CAMERA"},
+        "hyperspectral": {"HYPERSPECTRAL"},
+        "xrd": {"XRD"},
+        "rtp": {"RTP"},
+    }
+    key = str(measurement_type).strip().casefold()
+    required_steps = aliases.get(key, {re.sub(r"[^A-Z0-9]+", "_", str(measurement_type).upper()).strip("_")})
+    completed = _completed_workflow_steps(progress_document)
+    if not (required_steps & completed):
+        return False, f"{measurement_type} workflow step is not completed."
+    return True, f"{measurement_type} workflow step is completed."
 
 
 def expected_measurements_from_progress(progress_document: dict, configured: list | None = None) -> list[str]:
-    """Derive measurement types from enabled characterization and post-processing."""
+    """Derive expected outputs from the configured workflow and enabled techniques."""
     configured_names = [str(value) for value in (configured or [])]
     lookup = {value.casefold(): value for value in configured_names}
     aliases = {"thorcam": "RGB", "thorlabs_camera": "RGB", "rgb": "RGB",
                "hyperspectral": "Hyperspectral", "xrd": "XRD", "rtp": "RTP",
-               "sulfurization": "Sulfurization"}
+               "sulfurization": "Sulfurization", "deposition": "Deposition",
+               "sputtering": "Deposition"}
     requested = []
+    step_ids = {str(step.get("step_id", "")).strip().upper()
+                for step in (progress_document.get("progress", {}) or {}).get("steps", [])
+                if isinstance(step, dict)}
+    if "DEPOSITION" in step_ids:
+        requested.append(lookup.get("deposition", "Deposition"))
     for item in progress_document.get("characterization", []) or []:
         if not isinstance(item, dict) or item.get("enabled", True) is False:
             continue
