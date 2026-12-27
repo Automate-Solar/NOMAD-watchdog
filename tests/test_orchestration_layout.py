@@ -388,6 +388,22 @@ def test_measurement_folder_matching_follows_orchestration_suffix_convention():
     assert _matches_measurement_folder(
         "CuS_sample_01_hyperspectral", "Hyperspectral"
     )
+    # Deposition is its own NOMAD measurement.
+    assert _matches_measurement_folder(
+        "Sn-Bi-S_SULF_D295nm_deposition", "Deposition", ("deposition", "sputtering")
+    )
+    assert _matches_measurement_folder(
+        "Sn-Bi-S_SULF_D295nm_sputtering", "Deposition", ("deposition", "sputtering")
+    )
+    # Both post-processing folder names map to the Sulfurization measurement.
+    assert _matches_measurement_folder(
+        "Sn-Bi-S_SULF_D295nm_Post-processing", "Sulfurization",
+        ("sulfurization", "post-processing")
+    )
+    assert _matches_measurement_folder(
+        "Sn-Bi-S_SULF_D295nm_Sulfurization", "Sulfurization",
+        ("sulfurization", "post-processing")
+    )
     assert not _matches_measurement_folder("rgb_calibration_backup", "RGB")
     assert not _matches_measurement_folder("notrgb", "RGB")
 
